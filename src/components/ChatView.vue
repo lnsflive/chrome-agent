@@ -1,0 +1,238 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { Chat } from '@ai-sdk/vue'
+import { getToolName, isReasoningUIPart, isTextUIPart, isToolUIPart, type UIMessage } from 'ai'
+import { isPartStreaming, isToolStreaming } from '@nuxt/ui/utils/ai'
+import { createTransport } from '../lib/agent'
+import { keys, settings } from '../lib/settings'
+import { activeTab, canRead, type TabInfo } from '../lib/tabs'
+import { saveChat } from '../lib/history'
+import TabPicker from './TabPicker.vue'
+import ModelPicker from './ModelPicker.vue'
+import ChatMarkdown from './ChatMarkdown.vue'
+
+const props = defineProps<{ chatId: string, initialMessages: UIMessage[] }>()
+const emit = defineEmits<{ saved: [] }>()
+
+
+const input = ref('')
+const attached = ref<TabInfo[]>([])
+const current = ref<TabInfo | null>(null)
+
+const provider = computed(() => settings.value.providers.find(p => p.id === settings.value.providerId))
+const ready = computed(() => !!provider.value && !!settings.value.model)
+
+// The attached tabs for the message being sent. Cleared after each send, like a mention.
+let sending: TabInfo[] = []
+
+// One Chat per conversation; the transport reads the current provider/model on every send.
+const chat = shallowRef<Chat<UIMessage>>()
+function makeChat() {
+  chat.value = new Chat({
+    id: props.chatId,
+    messages: props.initialMessages,
+    // A fresh transport per send, so a model or provider switch applies to the next message.
+    transport: {
+      sendMessages: opts => createTransport(() => ({
+        provider: provider.value!,
+        apiKey: keys.value[provider.value!.id] ?? '',
+        model: settings.value.model!,
+        systemPrompt: settings.value.systemPrompt,
+        attachedTabs: () => sending
+      })).sendMessages(opts as never),
+      reconnectToStream: async () => null
+    },
+    onFinish: async () => {
+      await saveChat(props.chatId, chat.value!.messages, settings.value.model ?? undefined)
+      emit('saved')
+    }
+  })
+}
+makeChat()
+watch(() => props.chatId, makeChat)
+
+const status = computed(() => chat.value!.status)
+const messages = computed(() => chat.value!.messages)
+const error = computed(() => chat.value!.error)
+
+async function refreshCurrent() {
+  current.value = await activeTab()
+}
+const onActivated = () => refreshCurrent()
+const onUpdated = (_: number, info: chrome.tabs.OnUpdatedInfo) => { if (info.status === 'complete' || info.title) refreshCurrent() }
+onMounted(() => {
+  refreshCurrent()
+  chrome.tabs.onActivated.addListener(onActivated)
+  chrome.tabs.onUpdated.addListener(onUpdated)
+  chrome.windows.onFocusChanged.addListener(onActivated)
+})
+onUnmounted(() => {
+  chrome.tabs.onActivated.removeListener(onActivated)
+  chrome.tabs.onUpdated.removeListener(onUpdated)
+  chrome.windows.onFocusChanged.removeListener(onActivated)
+})
+
+function send(text = input.value) {
+  if (!text.trim() || !ready.value) return
+  sending = [...attached.value]
+  const tabs = sending.map(({ id, title, url, favIconUrl }) => ({ id, title, url, favIconUrl }))
+  chat.value!.sendMessage({ text: text.trim(), metadata: tabs.length ? { tabs } : undefined })
+  input.value = ''
+  attached.value = []
+}
+
+const attachedOf = (m: UIMessage) => ((m.metadata as { tabs?: TabInfo[] } | undefined)?.tabs ?? [])
+
+const SUGGESTIONS = [
+  { label: 'Summarize this page', icon: 'i-lucide-file-text' },
+  { label: 'What tabs do I have open?', icon: 'i-lucide-layers' },
+  { label: 'What stands out on this page visually?', icon: 'i-lucide-scan-eye' }
+]
+
+const TOOL_LABELS: Record<string, [string, string]> = {
+  list_tabs: ['Listed open tabs', 'i-lucide-layers'],
+  read_tab: ['Read page', 'i-lucide-file-text'],
+  screenshot_tab: ['Took screenshot', 'i-lucide-camera']
+}
+
+function toolLabel(part: Parameters<typeof getToolName>[0]) {
+  const name = getToolName(part)
+  const [label, icon] = TOOL_LABELS[name] ?? [name, 'i-lucide-wrench']
+  const output = 'output' in part ? part.output as { title?: string } | undefined : undefined
+  const input = 'input' in part ? part.input as { tabId?: number } | undefined : undefined
+  const suffix = output?.title ?? (input?.tabId ? `tab ${input.tabId}` : undefined)
+  return { label, icon, suffix }
+}
+
+const copy = (m: UIMessage) => navigator.clipboard.writeText(m.parts.filter(isTextUIPart).map(p => p.text).join('\n\n'))
+</script>
+
+<template>
+  <div class="flex flex-col flex-1 min-h-0" :data-chat-status="status">
+    <div v-if="!messages.length" class="flex-1 flex flex-col justify-center gap-4 px-4">
+      <div class="space-y-1">
+        <h2 class="text-lg font-semibold">What can I help with?</h2>
+        <p class="text-sm text-muted">I can read your current tab, any open tab, and take screenshots.</p>
+      </div>
+      <div class="flex flex-col gap-2">
+        <UButton
+          v-for="s in SUGGESTIONS"
+          :key="s.label"
+          :label="s.label"
+          :icon="s.icon"
+          color="neutral"
+          variant="outline"
+          class="justify-start"
+          :disabled="!ready"
+          @click="send(s.label)"
+        />
+      </div>
+    </div>
+
+    <div v-else class="flex-1 min-h-0 overflow-y-auto" data-chat-scroll>
+    <UChatMessages
+      :messages="messages"
+      :status="status"
+      should-auto-scroll
+      class="px-3"
+      :assistant="{ actions: [{ label: 'Copy', icon: 'i-lucide-copy', onClick: (_e, m) => copy(m) }] }"
+      :user="{ ui: { content: 'text-sm' } }"
+      :ui="{ viewport: 'py-4' }"
+    >
+      <template #content="{ message }">
+        <template v-if="message.role === 'user'">
+          <div v-if="attachedOf(message).length" class="flex flex-wrap gap-1 mb-1.5">
+            <UBadge
+              v-for="t in attachedOf(message)"
+              :key="t.id"
+              color="neutral"
+              variant="outline"
+              size="sm"
+              :avatar="t.favIconUrl ? { src: t.favIconUrl } : undefined"
+              :icon="t.favIconUrl ? undefined : 'i-lucide-globe'"
+            >
+              <span class="truncate max-w-40">{{ t.title }}</span>
+            </UBadge>
+          </div>
+          <p v-for="(part, i) in message.parts.filter(isTextUIPart)" :key="i" class="whitespace-pre-wrap">{{ part.text }}</p>
+        </template>
+        <div v-else class="space-y-2">
+          <template v-for="(part, i) in message.parts" :key="`${message.id}-${i}`">
+            <UChatReasoning v-if="isReasoningUIPart(part)" :text="part.text" :streaming="isPartStreaming(part)">
+              <ChatMarkdown :value="part.text" :streaming="isPartStreaming(part)" />
+            </UChatReasoning>
+            <UChatTool
+              v-else-if="isToolUIPart(part)"
+              :text="toolLabel(part).label"
+              :suffix="toolLabel(part).suffix"
+              :icon="toolLabel(part).icon"
+              :streaming="isToolStreaming(part)"
+              :error="part.state === 'output-error'"
+            >
+              <pre v-if="part.state === 'output-error'" class="text-xs text-error whitespace-pre-wrap">{{ part.errorText }}</pre>
+            </UChatTool>
+            <ChatMarkdown v-else-if="isTextUIPart(part)" :value="part.text" :streaming="isPartStreaming(part)" class="text-sm" />
+          </template>
+        </div>
+      </template>
+    </UChatMessages>
+    </div>
+
+    <div class="p-3 pt-0 shrink-0">
+      <UAlert
+        v-if="error"
+        color="error"
+        variant="subtle"
+        icon="i-lucide-circle-alert"
+        :description="error.message"
+        class="mb-2"
+        :close="true"
+        @update:open="chat!.clearError()"
+      />
+      <UChatPrompt
+        v-model="input"
+        :status="status"
+        :disabled="!ready"
+        :placeholder="ready ? 'Ask about this tab or any open tab…' : 'Add a provider and pick a model to start'"
+        variant="subtle"
+        :maxrows="10"
+        @submit="send()"
+      >
+        <template #header>
+          <div v-if="current || attached.length" class="flex flex-wrap gap-1.5">
+            <UBadge
+              v-if="current && canRead(current.url)"
+              color="neutral"
+              variant="outline"
+              size="md"
+              class="max-w-full"
+              :avatar="current.favIconUrl ? { src: current.favIconUrl } : undefined"
+              :icon="current.favIconUrl ? undefined : 'i-lucide-globe'"
+            >
+              <span class="truncate max-w-48">{{ current.title || current.url }}</span>
+              <span class="text-dimmed">· current</span>
+            </UBadge>
+            <UBadge
+              v-for="t in attached"
+              :key="t.id"
+              color="primary"
+              variant="soft"
+              size="md"
+              :avatar="t.favIconUrl ? { src: t.favIconUrl } : undefined"
+            >
+              <span class="truncate max-w-40">{{ t.title }}</span>
+              <UButton icon="i-lucide-x" size="xs" variant="link" color="primary" class="p-0" aria-label="Remove tab" @click="attached = attached.filter(a => a.id !== t.id)" />
+            </UBadge>
+          </div>
+        </template>
+        <template #footer>
+          <div class="flex items-center gap-1 min-w-0">
+            <TabPicker v-model="attached" />
+            <ModelPicker />
+          </div>
+          <UChatPromptSubmit :status="status" :disabled="!ready" @stop="chat!.stop()" @reload="chat!.regenerate()" />
+        </template>
+      </UChatPrompt>
+    </div>
+  </div>
+</template>

@@ -1,0 +1,158 @@
+<!-- shared-project-readme -->
+<h1 align="center">Chrome Agent</h1>
+
+<p align="center">A Chrome side panel that chats with your own model about the tabs you have open.</p>
+
+<p align="center"><a href="https://github.com/lnsflive/chrome-agent">Source</a> · <a href="#run-locally">Run locally</a></p>
+
+## Index
+
+- [Screenshots](#screenshots)
+- [Overview](#overview)
+- [Features](#features)
+- [Tools and environment](#tools-and-environment)
+- [Process](#process)
+- [Run locally](#run-locally)
+- [Deploy](#deploy)
+- [Verification](#verification)
+- [Privacy and storage](#privacy-and-storage)
+
+## Screenshots
+
+<table>
+  <tr>
+    <td><a href="docs/screenshots/current-tab.png"><img src="docs/readme/screenshots/current-tab.png" width="160" alt="Chrome Agent summarizing the itinerary in the current tab after reading the page"></a></td>
+    <td><a href="docs/screenshots/attach-tab.png"><img src="docs/readme/screenshots/attach-tab.png" width="160" alt="A second open tab attached to the prompt as a chip next to the current tab"></a></td>
+    <td><a href="docs/screenshots/answer.png"><img src="docs/readme/screenshots/answer.png" width="160" alt="An answer about the attached release notes after reading the page and taking a screenshot"></a></td>
+    <td><a href="docs/screenshots/models.png"><img src="docs/readme/screenshots/models.png" width="160" alt="Model picker listing models discovered from the provider"></a></td>
+    <td><a href="docs/screenshots/settings.png"><img src="docs/readme/screenshots/settings.png" width="160" alt="Adding a provider with a base URL and a masked API key"></a></td>
+  </tr>
+</table>
+
+Click a preview for the full original. These are captures of the real extension. The pages are
+fictional samples, and the provider is the local test server in `tests/mock-provider.mjs`, so the
+model names and replies come from that server rather than a hosted model.
+`scripts/capture-readme.mjs` regenerates them.
+
+## Overview
+
+Subscription browser assistants only work with their vendor's account. Chrome Agent puts the same
+kind of side-panel chat in Chrome, using an API key you already have: a model gateway, the OpenAI
+API, or a local server. Any endpoint that speaks the OpenAI Chat Completions API works, including
+gateways that serve both Claude and GPT models, so you can switch models per message.
+
+The model sees your browser through tools. It can list every open tab, read a tab's text, and take
+a screenshot, and it decides when to use them. The current version only reads; it does not click
+or type in pages.
+
+## Features
+
+- **Current tab context.** The prompt shows the tab you are on. Ask about it and the model reads it.
+- **Attach any tab.** **@** opens a searchable list of open tabs. Attached tabs show as chips on
+  the message and stay available to later turns, so follow-ups can refer back to them.
+- **Screenshots.** The model can capture a tab when layout or images matter. A background tab is
+  brought forward for the capture and the original tab restored.
+- **Model discovery.** Models come from each provider's `/models` endpoint, grouped by provider,
+  with context size where the provider reports it. Embedding, audio and image models are filtered
+  out. **Refresh** re-discovers them.
+- **Several providers.** Add as many endpoints as you like, each with its own key.
+- **Streaming chat.** Markdown replies stream in, tool use is shown inline, and you can stop,
+  retry or copy a reply.
+- **History.** Chats are saved locally and reopened from the history drawer.
+- **Custom instructions** added to every conversation.
+
+## Tools and environment
+
+| Purpose | Tools |
+| --- | --- |
+| Extension | Chrome Manifest V3: side panel, `tabs`, `scripting`, `storage` |
+| Application | Vue 3, TypeScript, Vite |
+| Interface | Nuxt UI 4 chat components, Tailwind CSS 4, comark for streaming Markdown |
+| Model access | AI SDK 7 (`ToolLoopAgent`, `DirectChatTransport`) with the OpenAI-compatible provider |
+| Verification | Node test runner, Playwright driving Chromium with the extension loaded |
+
+## Process
+
+Everything runs in the side panel; there is no server. The background worker only opens the panel.
+Each message builds an AI SDK `ToolLoopAgent` for the chosen provider and model and runs it in the
+panel through `DirectChatTransport`. The agent loops through tool calls (`list_tabs`, `read_tab`,
+`screenshot_tab`) until the model answers, up to 25 steps.
+
+Screenshot results are sent back as image parts inside the tool result
+(`supportsMultiPartToolContent`), so the model sees the picture instead of a base64 string. Tab
+context is added to the system prompt on every send, and attached tabs are added as a short note
+to the message they belong to, so the visible chat stays clean.
+
+Two things needed care in a plain Vue app:
+
+- comark's `Markdown` component has an async `setup()`, which only renders inside `<Suspense>`.
+  Nuxt adds one at the root; here `ChatMarkdown.vue` wraps each block in its own.
+- `UChatMessages` scrolls its nearest scrollable parent, so the list sits in its own
+  `overflow-y-auto` container and the prompt stays fixed below it.
+
+## Run locally
+
+Requires Node 22 or later and pnpm, plus Chrome or Chromium 116 or later.
+
+```sh
+pnpm install
+pnpm build   # writes the extension to dist/ and type-checks
+pnpm dev     # rebuilds dist/ on every change
+```
+
+1. Open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked**, and select
+   `dist/`. After a rebuild, click the extension's reload button.
+2. Click the toolbar icon, or press **Alt+A**, to open the side panel.
+3. Settings opens on first run. Choose **Add**, enter a base URL ending in `/v1` and an API key,
+   then **Save**. Saving tests the connection and discovers the models.
+
+No key yet? Start the test server and add `http://127.0.0.1:8787/v1` as a provider:
+
+```sh
+node tests/mock-provider.mjs
+```
+
+## Deploy
+
+`pnpm deploy` builds, runs the unit tests, and copies `dist/` to the folder Chrome loads the
+extension from. Set that folder in an ignored `.env`, as described in `.env.example`:
+
+```dotenv
+BUILD_OUTPUT=/path/to/extensions/chrome-agent
+```
+
+The folder's contents are replaced, so the script only accepts a folder named `chrome-agent` that
+is empty or already holds a Chrome Agent build. Reload the extension afterwards.
+
+## Verification
+
+```sh
+pnpm test   # unit tests: model filtering, URL normalization, tab notes, titles, restricted pages
+pnpm e2e    # end-to-end against the local test server, no key needed
+CA_BASE_URL=https://example.com/v1 CA_KEY=… CA_MODELS=model-a,model-b pnpm e2e   # real models
+```
+
+`pnpm e2e` loads `dist/` into a throwaway Chromium profile, serves two sample pages, adds a provider
+through the UI, and for each model checks that it reads the current tab, reads an attached tab,
+takes a screenshot, restores the active tab afterwards, shows attached tabs as chips, and remembers
+an attached tab in a follow-up. It also checks model discovery, that the key is stored but never
+displayed, and that chats are saved. Set `CA_CHROME` to choose the browser binary. Screenshots
+from the run are written to `.probe/`.
+
+With the test server, the screenshot check confirms the tool ran. With a real vision model it also
+checks that the model read the colour from the screenshot.
+
+Known limits: Chrome does not let extensions read `chrome://` pages or the Chrome Web Store. The
+panel was tested as an extension page in Chromium; docked side-panel behaviour and the keyboard
+shortcut are Chrome's own.
+
+## Privacy and storage
+
+- Requests go directly from the panel to the provider you configure. Nothing else is contacted.
+- Providers, the chosen model and chats are stored in `chrome.storage.local`. Screenshots are not
+  saved with chats.
+- API keys are stored in `chrome.storage.local` when **Remember key on this device** is on, and in
+  `chrome.storage.session` otherwise, which Chrome clears when it closes. Either way the key is
+  plain text inside your Chrome profile, readable by anyone with access to your account on the
+  machine. Removing a provider deletes its key.
+- The extension asks for access to all sites so it can read and capture any tab you ask about.

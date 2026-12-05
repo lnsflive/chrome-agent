@@ -1,0 +1,8 @@
+node_modules/
+dist/
+auto-imports.d.ts
+components.d.ts
+.probe/
+.env
+.DS_Store
+@eaDir/

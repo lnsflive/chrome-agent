@@ -1,0 +1,52 @@
+// Pure-logic tests. Run with: pnpm test
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { isChatModel, normalizeBaseUrl } from '../src/lib/settings.ts'
+import { withTabNotes } from '../src/lib/agent.ts'
+import { titleFrom } from '../src/lib/history.ts'
+import { canRead } from '../src/lib/tabs.ts'
+
+test('gateway modes decide chat models', () => {
+  assert.equal(isChatModel({ id: 'claude-sonnet-5.5', mode: 'chat' }), true)
+  assert.equal(isChatModel({ id: 'gpt-6-sol', mode: 'responses' }), true)
+  assert.equal(isChatModel({ id: 'Qwen3-Embedding', mode: 'embedding' }), false)
+  assert.equal(isChatModel({ id: 'Qwen3-Embedding', mode: null }), false)
+})
+
+test('plain OpenAI ids are filtered by name', () => {
+  for (const id of ['gpt-6.1-sol', 'gpt-4o-mini', 'o4-mini']) assert.equal(isChatModel({ id }), true, id)
+  for (const id of ['text-embedding-3-large', 'whisper-1', 'tts-1', 'dall-e-3', 'gpt-image-1', 'omni-moderation-latest', 'gpt-4o-realtime-preview'])
+    assert.equal(isChatModel({ id }), false, id)
+})
+
+test('base URL is normalized', () => {
+  assert.equal(normalizeBaseUrl(' https://api.openai.com/v1/ '), 'https://api.openai.com/v1')
+  assert.equal(normalizeBaseUrl('https://gw/v1/chat/completions'), 'https://gw/v1')
+  assert.equal(normalizeBaseUrl('https://gw/v1/models'), 'https://gw/v1')
+})
+
+test('attached tabs become a note only for the model', () => {
+  const tab = { id: 7, windowId: 1, title: 'Invoice 7731', url: 'https://x/inv', active: false }
+  const messages = [
+    { id: '1', role: 'user' as const, parts: [{ type: 'text' as const, text: 'total?' }], metadata: { tabs: [tab] } },
+    { id: '2', role: 'assistant' as const, parts: [{ type: 'text' as const, text: '$4,210.55' }] },
+    { id: '3', role: 'user' as const, parts: [{ type: 'text' as const, text: 'due date?' }] }
+  ]
+  const out = withTabNotes(messages)
+  assert.equal(out[0]!.parts.length, 2)
+  assert.match((out[0]!.parts[1] as { text: string }).text, /\[7\] Invoice 7731 — https:\/\/x\/inv/)
+  assert.equal(out[1], messages[1])
+  assert.equal(out[2], messages[2])
+  assert.equal(messages[0]!.parts.length, 1, 'input is not mutated')
+})
+
+test('chat title comes from the first user message', () => {
+  assert.equal(titleFrom([{ id: '1', role: 'user', parts: [{ type: 'text', text: '  Summarize\n this page ' }] }]), 'Summarize this page')
+  assert.equal(titleFrom([]), 'New chat')
+})
+
+test('restricted pages are not readable', () => {
+  for (const url of ['chrome://settings', 'chrome-extension://abc/x.html', 'https://chromewebstore.google.com/detail/x', 'about:blank', ''])
+    assert.equal(canRead(url), false, url)
+  assert.equal(canRead('https://example.com'), true)
+})
