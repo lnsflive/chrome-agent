@@ -29,9 +29,13 @@ if (existsSync(out) && readdirSync(out).length && !ownManifest()) {
   process.exit(1)
 }
 
-const run = cmd => execSync(cmd, { cwd: root, stdio: 'inherit' })
-run('pnpm build')
-run('pnpm test')
+// Re-use the package manager that started this script (pnpm, or `npx pnpm@…` where pnpm isn't installed).
+// npm_execpath is a JS entry point for npm/npx-run pnpm, but a native binary for an installed pnpm 12.
+const execPath = process.env.npm_execpath
+const pm = !execPath ? 'pnpm' : /\.[cm]?js$/.test(execPath) ? `"${process.execPath}" "${execPath}"` : `"${execPath}"`
+const run = script => execSync(`${pm} run ${script}`, { cwd: root, stdio: 'inherit' })
+run('build')
+run('test')
 
 for (const entry of existsSync(out) ? readdirSync(out) : []) rmSync(join(out, entry), { recursive: true, force: true })
 cpSync(join(root, 'dist'), out, { recursive: true })

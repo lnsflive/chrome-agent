@@ -92,7 +92,8 @@ Two things needed care in a plain Vue app:
 
 ## Run locally
 
-Requires Node 22 or later and pnpm, plus Chrome or Chromium 116 or later.
+Requires Node 22 or later and pnpm 12 (or `npx pnpm@12.26.0` where pnpm is not installed),
+plus Chrome or Chromium 116 or later.
 
 ```sh
 pnpm install

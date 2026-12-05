@@ -2,7 +2,10 @@
 
 Project and current implementation: Chrome Agent 0.1.0, Chrome side-panel extension.
 Source revision or working-tree state: first public commit.
-Existing CMDB project ID, if available: none yet.
+Existing CMDB project ID, if available: none. The inventory does not hold project assets yet.
+When it does, add: a `project` asset "Chrome Agent" (public, unreviewed); a `repository` asset
+for `github.com/lnsflive/chrome-agent` with relationship `source-of` → the project; and `image`
+assets for each file in `docs/screenshots/` with `represents` → the project.
 
 | Asset needed | Actual state or subject to show | Existing source or proposed destination | Status | Capability or approval needed |
 | --- | --- | --- | --- | --- |
