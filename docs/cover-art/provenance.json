@@ -1,0 +1,16 @@
+{
+  "project": "Chrome Agent",
+  "asset": "cover.png",
+  "description": "Original #1: red, yellow and green browser tabs with a blue-dot conversation bubble, ivory Chrome Agent lettering and charcoal tile.",
+  "generator": "built-in image_gen",
+  "candidate": "R12-A, lettering version of R9-B",
+  "approval": {
+    "status": "approved",
+    "date": "2026-12-04",
+    "scope": "README hero",
+    "evidence": "Owner: approve #1 (our original, not tabhuddle), add it to README under the approved structure."
+  },
+  "sha256": "31ea8af27010dc047aeb587f41412d191cc7964bab8de84f3c90125f8da724f3",
+  "prompt": "Create a coordinated larger app identity / logo artwork by editing image 1, the shortlisted Chrome Agent icon. Add the exact project name as text: \"CHROME\" on the first line and \"AGENT\" on the second line, large bold warm-ivory geometric lettering in the upper third of the square. Image 2 is a reference ONLY for the confident, clean typography and portfolio-family quality; do not copy its words, objects or imagery.\nKeep image 1's dark charcoal rounded-square tile and real transparent alpha outside its perimeter. Scale the symbol down uniformly and place it centered below the typography with generous clean spacing. Do NOT crop its speech tail or tabs. Preserve the symbol's exact geometry, original speech-window body proportions, tab count, tab order/colors, interior details and shadow treatment specified below. Text belongs ABOVE the icon, never inside its speech bubble. No additional subtitle, badges or tiny text.\nKeep the whole design flat and rapidly transferable into clean SVG paths. No glossy highlights, glints, shiny edges, gradients, bevels, texture or rendered 3D. Uniform matte solid-color faces, crisp simple silhouettes. The lettering must be correctly spelled, readable and balanced. Same lettering scale, placement and composition across the three candidate variants. One finished square artwork, no mockup, comparison board or labels.\nVariant invariants: This is shortlisted option #1. Preserve RED, YELLOW, GREEN browser tabs left to right, warm-ivory speech window and THREE BLUE DOTS centered inside it. Absolutely NO shadow or colored underside.",
+  "inventoryStatus": "CMDB project/repository/approved-artwork registration pending; use the configured authoritative instance."
+}

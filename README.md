@@ -1,4 +1,8 @@
 <!-- shared-project-readme -->
+<p align="center">
+  <a href="docs/cover-art/cover.png"><img src="docs/cover-art/cover.png" width="320" alt="Chrome Agent artwork with colored browser tabs and a blue-dot conversation bubble"></a>
+</p>
+
 <h1 align="center">Chrome Agent</h1>
 
 <p align="center">A Chrome side panel that chats with your own model about the tabs you have open.</p>
