@@ -18,6 +18,7 @@
 - [Process](#process)
 - [Run locally](#run-locally)
 - [Deploy](#deploy)
+- [Identity assets](#identity-assets)
 - [Verification](#verification)
 - [Privacy and storage](#privacy-and-storage)
 - [License](#license)
@@ -129,6 +130,14 @@ BUILD_OUTPUT=/path/to/extensions/chrome-agent
 
 The folder's contents are replaced, so the script only accepts a folder named `chrome-agent` that
 is empty or already holds a Chrome Agent build. Reload the extension afterwards.
+
+## Identity assets
+
+The approved text-free icon is maintained in `scripts/icon.svg`. Run `pnpm icons` to
+export the SVG and the PNG sizes declared in the manifest to `public/icons/`. This
+uses the same Chromium installation as the capture tools; set `CA_CHROME` to use
+another browser executable. The README hero original and provenance are in
+`docs/cover-art/`.
 
 ## Verification
 

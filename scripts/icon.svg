@@ -1,1 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect width="128" height="128" rx="28" fill="#0f766e"/><path d="M34 40h60a8 8 0 0 1 8 8v30a8 8 0 0 1-8 8H62l-18 14V86H34a8 8 0 0 1-8-8V48a8 8 0 0 1 8-8z" fill="#fff"/><circle cx="50" cy="63" r="6" fill="#0f766e"/><circle cx="78" cy="63" r="6" fill="#0f766e"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+  <title id="title">Chrome Agent</title>
+  <rect width="128" height="128" rx="26" fill="#10151f"/>
+  <g transform="translate(17 22) scale(.12)">
+    <path fill="#34a853" d="M480 105H655C725 105 760 150 770 235V270H480Z"/>
+    <path fill="#fbbc05" d="M260 70H470C515 70 530 90 550 125C565 156 585 180 625 180V270H260Z"/>
+    <path fill="#ea4335" d="M20 245L38 125C48 60 75 35 130 35H290C330 35 349 50 368 85L392 130C409 162 428 180 470 180V270H20Z"/>
+    <path fill="#fff5e7" d="M110 180H680Q770 180 770 270V465Q770 555 680 555H250Q235 555 220 568L110 670Q86 688 90 660L110 555Q20 550 20 465V270Q20 180 110 180Z"/>
+    <g fill="#0965f5">
+      <circle cx="260" cy="367" r="40"/>
+      <circle cx="395" cy="367" r="40"/>
+      <circle cx="530" cy="367" r="40"/>
+    </g>
+  </g>
+</svg>
