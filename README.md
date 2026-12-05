@@ -16,6 +16,7 @@
 - [Deploy](#deploy)
 - [Verification](#verification)
 - [Privacy and storage](#privacy-and-storage)
+- [License](#license)
 
 ## Screenshots
 
@@ -157,3 +158,7 @@ shortcut are Chrome's own.
   plain text inside your Chrome profile, readable by anyone with access to your account on the
   machine. Removing a provider deletes its key.
 - The extension asks for access to all sites so it can read and capture any tab you ask about.
+
+## License
+
+[MIT](LICENSE)

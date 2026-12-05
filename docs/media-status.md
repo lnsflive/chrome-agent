@@ -9,8 +9,8 @@ assets for each file in `docs/screenshots/` with `represents` → the project.
 
 | Asset needed | Actual state or subject to show | Existing source or proposed destination | Status | Capability or approval needed |
 | --- | --- | --- | --- | --- |
-| App identity | Extension icon and README hero | `scripts/icon.svg`, rendered to `public/icons/`; hero would go in `docs/cover-art/` | Placeholder awaiting review | Owner approval of the current speech-bubble icon, or a replacement. Not shown as the README hero until approved. |
-| Workflow screenshots | Current tab answer, attached tab, answer with screenshot tool, model picker, provider settings | `docs/screenshots/`, previews in `docs/readme/screenshots/` | Captured, awaiting review | Real extension UI against `tests/mock-provider.mjs` with fictional sample pages. Regenerate with `node scripts/capture-readme.mjs` after `pnpm build`. |
+| App identity | Extension icon and README hero | `scripts/icon.svg`, rendered to `public/icons/`; hero would go in `docs/cover-art/` | In progress elsewhere | The owner is producing the icon and logo separately. Until then the speech-bubble placeholder stays as the toolbar icon and the README has no hero. |
+| Workflow screenshots | Current tab answer, attached tab, answer with screenshot tool, model picker, provider settings | `docs/screenshots/`, previews in `docs/readme/screenshots/` | Approved 2026-12-04 | Real extension UI against `tests/mock-provider.mjs` with fictional sample pages. Regenerate with `node scripts/capture-readme.mjs` after `pnpm build`. |
 | Short demo recording | Asking about a tab and getting an answer | `docs/videos/` | Missing | Optional. Needs a screen recording of the panel docked in Chrome. |
 
 Captures use a local test provider so no key, account or private endpoint appears in them.
