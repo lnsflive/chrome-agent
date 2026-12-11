@@ -8,6 +8,8 @@ export interface McpServer {
   name: string
   url: string
   remember: boolean
+  // Run every tool of this server without asking (off by default).
+  allowAll?: boolean
 }
 
 export interface McpTool {

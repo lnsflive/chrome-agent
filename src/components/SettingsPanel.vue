@@ -2,6 +2,7 @@
 import { reactive, ref } from 'vue'
 import { keys, listModels, loadModels, normalizeBaseUrl, removeMcpServer, removeProvider, saveKey, saveMcpServer, saveSettings, settings, type Provider } from '../lib/settings'
 import { listMcpTools, type McpServer } from '../lib/mcp'
+import { describeKey, revoke } from '../lib/permissions'
 
 const emit = defineEmits<{ close: [] }>()
 const toast = useToast()
@@ -64,7 +65,7 @@ async function remove(p: Provider) {
 }
 
 // MCP servers: a Streamable HTTP URL and an optional bearer token, kept like a provider key.
-const blankMcp = () => ({ id: '', name: '', url: '', token: '', remember: true })
+const blankMcp = () => ({ id: '', name: '', url: '', token: '', remember: true, allowAll: false })
 const mcpForm = ref(blankMcp())
 const mcpEditing = ref(false)
 const toolCounts = ref<Record<string, number>>({})
@@ -78,7 +79,8 @@ const mcpFromForm = (): McpServer => ({
   id: mcpForm.value.id || crypto.randomUUID(),
   name: mcpForm.value.name.trim() || new URL(mcpForm.value.url.trim()).host,
   url: mcpForm.value.url.trim(),
-  remember: mcpForm.value.remember
+  remember: mcpForm.value.remember,
+  allowAll: mcpForm.value.allowAll
 })
 
 async function testMcp(server = mcpFromForm()) {
@@ -169,9 +171,23 @@ function back() {
             </div>
             <UBadge v-if="toolCounts[s.id]" :label="`${toolCounts[s.id]} tools`" color="neutral" variant="subtle" size="sm" />
             <UBadge v-if="keys[s.id] && !s.remember" label="Session" color="neutral" variant="subtle" size="sm" />
+            <UBadge v-if="s.allowAll" label="Never asks" color="warning" variant="subtle" size="sm" />
             <UButton icon="i-lucide-pencil" color="neutral" variant="ghost" size="xs" aria-label="Edit" @click="editMcp(s)" />
           </div>
         </UCard>
+      </section>
+
+      <section v-if="settings.allowedTools?.length" class="space-y-2" data-allowed-tools>
+        <h2 class="text-sm font-medium">Always allowed</h2>
+        <p class="text-xs text-muted">These run without the confirm card. Remove one to be asked again.</p>
+        <div v-for="k in settings.allowedTools" :key="k" class="flex items-center gap-2 text-sm">
+          <UIcon :name="describeKey(k).kind === 'Page action' ? 'i-lucide-zap' : 'i-lucide-plug'" class="size-4 text-muted shrink-0" />
+          <div class="min-w-0 flex-1">
+            <p class="truncate"><code>{{ describeKey(k).tool }}</code></p>
+            <p class="text-xs text-muted truncate">{{ describeKey(k).kind }} · {{ describeKey(k).where }}</p>
+          </div>
+          <UButton icon="i-lucide-x" color="neutral" variant="ghost" size="xs" :aria-label="`Stop allowing ${describeKey(k).tool}`" @click="revoke(k)" />
+        </div>
       </section>
 
       <section class="space-y-2">
@@ -217,6 +233,11 @@ function back() {
         </UInput>
       </UFormField>
       <USwitch v-model="mcpForm.remember" label="Remember token on this device" :description="mcpForm.remember ? 'Stored in this Chrome profile until you remove it.' : 'Kept until Chrome closes.'" />
+      <USwitch
+        v-model="mcpForm.allowAll"
+        label="Run all tools without asking"
+        :description="mcpForm.allowAll ? 'Every tool on this server runs straight away, including ones that create, change or delete things. Only use this for a server you trust.' : 'Tools that are not read-only show a confirm card first. You can also allow single tools from the card.'"
+      />
       <div class="flex gap-2 pt-2">
         <UButton type="submit" label="Save" :loading="testing" />
         <UButton label="Test connection" color="neutral" variant="outline" :loading="testing" @click="testMcp()" />

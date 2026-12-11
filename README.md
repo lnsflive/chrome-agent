@@ -73,12 +73,17 @@ It can also use the tools of MCP servers you add, such as your own services.
   the name you gave it. A tool the server marks read-only (`readOnlyHint`) runs at once; any other
   shows a card with the tool, the server and the exact arguments, and runs only after **Run**.
   Servers work from every tab, unlike page actions, which exist only while their page is open.
+- **Always allow.** The confirm card also offers **Always allow this tool** (that tool on that
+  server URL) or **Always allow on** a site (that page action on that origin); later calls run
+  without the card. A server can be set to **Run all tools without asking**, off by default.
+  Page actions the page marks `readOnlyHint` never ask. Settings › **Always allowed** lists what
+  you allowed; remove an entry to be asked again.
 - **Model discovery.** Models come from each provider's `/models` endpoint, grouped by provider,
   with context size where the provider reports it. Embedding, audio and image models are filtered
   out. **Refresh** re-discovers them.
 - **Several providers.** Add as many endpoints as you like, each with its own key.
 - **Streaming chat.** Markdown replies stream in, tool use is shown inline, and you can stop,
-  retry or copy a reply.
+  retry or copy a reply. **Copy** turns into a green **Copied** check for two seconds.
 - **History.** Chats are saved locally and reopened from the history drawer.
 - **Custom instructions** added to every conversation.
 
@@ -185,7 +190,9 @@ the tab moved to another page before **Run**, runs an iframe's action in that if
 offers one with the same name, refuses such a name when no frame is given, and that a page without WebMCP reports no actions.
 Against a sample MCP server with a token it checks that a wrong token is refused, that a read-only
 tool runs without asking, and that a tool that writes waits for **Run** and does not run after
-**Decline**. The shop page uses Chrome's API when it is enabled and a
+**Decline**, that **Always allow** skips the card next time for an MCP tool and a page action,
+that Settings lists and removes allowed actions, and that **Copy** shows **Copied** and copies
+the reply. The shop page uses Chrome's API when it is enabled and a
 stand-in with the same shape otherwise. It also checks model discovery, that the key is stored but never
 displayed, and that chats are saved. Set `CA_CHROME` to choose the browser binary. Screenshots
 from the run are written to `.probe/`.

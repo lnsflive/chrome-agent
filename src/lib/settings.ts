@@ -17,9 +17,11 @@ export interface Settings {
   model: string | null
   systemPrompt: string
   mcpServers: McpServer[]
+  // Actions the user chose "Always allow" for; see permissions.ts.
+  allowedTools: string[]
 }
 
-const DEFAULTS: Settings = { providers: [], providerId: null, model: null, systemPrompt: '', mcpServers: [] }
+const DEFAULTS: Settings = { providers: [], providerId: null, model: null, systemPrompt: '', mcpServers: [], allowedTools: [] }
 
 export const settings = ref<Settings>({ ...DEFAULTS })
 export const keys = ref<Record<string, string>>({})

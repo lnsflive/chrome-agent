@@ -48,6 +48,7 @@ const origin = `http://127.0.0.1:${server.address().port}`
 const profile = mkdtempSync(join(tmpdir(), 'ca-e2e-'))
 const ctx = await chromium.launchPersistentContext(profile, {
   executablePath: exe, headless: true, viewport: { width: 1200, height: 800 },
+  permissions: ['clipboard-read', 'clipboard-write'],
   args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`, '--headless=new']
 })
 const results = []
@@ -260,10 +261,54 @@ try {
     reply = await waitForReply(panel, 4)
     answer = await reply.innerText()
     check('declined MCP tool does not run', mcp.notes.length === 2 && /not run/.test(answer), answer.replace(/\s+/g, ' ').slice(0, 140))
+  
+    // "Always allow this tool": this call runs, and the next one runs without a card.
+    await prompt.fill('Add a note: walk the dog')
+    await prompt.press('Enter')
+    await confirm.waitFor({ timeout: 30000 })
+    await confirm.getByRole('button', { name: 'Always allow this tool' }).click()
+    reply = await waitForReply(panel, 6)
+    await prompt.fill('Add a note: call the bank')
+    await prompt.press('Enter')
+    reply = await waitForReply(panel, 8)
+    answer = await reply.innerText()
+    await reply.locator('[data-copy]').click()
+    const copiedLabel = await reply.locator('[data-copy][aria-label="Copied"]').waitFor({ timeout: 2000 }).then(() => 'Copied', () => 'Copy')
+    const clip = await panel.evaluate(() => navigator.clipboard.readText()).catch(e => String(e))
+    await panel.waitForTimeout(2300)
+    check('Copy shows Copied, then resets', copiedLabel === 'Copied' && /4 notes/.test(clip) && (await reply.locator('[data-copy]').getAttribute('aria-label')) === 'Copy', `${copiedLabel} · ${clip.slice(0, 60)}`)
+    check('always-allowed MCP tool runs without asking next time', mcp.notes.at(-2) === 'walk the dog' && mcp.notes.at(-1) === 'call the bank' && (await confirm.count()) === 0, answer.replace(/\s+/g, ' ').slice(0, 140))
+  }
+
+  // Page actions: "Always allow on <site>" covers later calls of that action on that site.
+  {
+    await panel.getByRole('button', { name: 'New chat' }).click()
+    const shop = await ctx.newPage(); await shop.goto(`${origin}/shop`)
+    await shop.bringToFront()
+    const prompt = panel.getByPlaceholder(/Ask about this tab/)
+    const confirm = panel.locator('[data-page-action-confirm]')
+    await prompt.fill('Add 2 limes to my cart')
+    await prompt.press('Enter')
+    await confirm.waitFor({ timeout: 30000 })
+    await confirm.getByRole('button', { name: /Always allow on/ }).click()
+    await waitForReply(panel, 0)
+    await prompt.fill('Add 1 mango to my cart')
+    await prompt.press('Enter')
+    await waitForReply(panel, 2)
+    check('always-allowed page action runs without asking next time', (await shop.evaluate(() => cart.length)) === 3 && (await confirm.count()) === 0, String(await shop.evaluate(() => cart.join(','))))
+
+    // Settings lists both, and removing one makes it ask again.
+    await panel.getByRole('button', { name: 'Settings' }).click()
+    const allowed = await panel.locator('[data-allowed-tools]').innerText()
+    await panel.screenshot({ path: `${out}/11-always-allowed.png` })
+    await panel.getByRole('button', { name: 'Stop allowing add_to_cart' }).click()
+    const after = await sw.evaluate(async () => (await chrome.storage.local.get('settings')).settings.allowedTools)
+    check('allowed actions listed in Settings and removable', /add_note/.test(allowed) && /add_to_cart/.test(allowed) && after.length === 1 && /add_note/.test(after[0]), JSON.stringify(after))
+    await panel.getByRole('button', { name: 'Back' }).click()
   }
 
   const chats = await sw.evaluate(async () => (await chrome.storage.local.get('chats')).chats?.length ?? 0)
-  check('chats saved to history', chats === models.length + 2, `${chats} saved`)
+  check('chats saved to history', chats === models.length + 3, `${chats} saved`)
   await panel.getByRole('button', { name: 'Chat history' }).click()
   await panel.waitForTimeout(500)
   await panel.screenshot({ path: `${out}/07-history.png` })

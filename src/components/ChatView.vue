@@ -4,6 +4,7 @@ import { Chat } from '@ai-sdk/vue'
 import { getToolName, isReasoningUIPart, isTextUIPart, isToolUIPart, lastAssistantMessageIsCompleteWithApprovalResponses, type UIMessage } from 'ai'
 import { isPartStreaming, isToolStreaming } from '@nuxt/ui/utils/ai'
 import { createTransport } from '../lib/agent'
+import { allow, mcpToolKey, pageToolKey } from '../lib/permissions'
 import { keys, settings } from '../lib/settings'
 import { activeTab, canRead, type TabInfo } from '../lib/tabs'
 import { saveChat } from '../lib/history'
@@ -138,6 +139,8 @@ function pendingAction(part: ToolPart) {
     tab: tabId !== undefined ? tabTitles.value[tabId] : 'unknown tab',
     url: input.url ?? '',
     frame: input.frame && input.frame !== 'top' ? `iframe ${input.frame}` : '',
+    key: pageToolKey(input.url ?? '', input.name ?? ''),
+    site: (() => { try { return new URL(input.url ?? '').host } catch { return 'this site' } })(),
     args: JSON.stringify(input.input ?? {}, null, 2)
   }
 }
@@ -146,12 +149,27 @@ function pendingMcpCall(part: ToolPart) {
   if (getToolName(part) !== 'call_mcp_tool' || part.state !== 'approval-requested') return null
   const input = (part.input ?? {}) as { server?: string, name?: string, input?: unknown }
   const server = settings.value.mcpServers.find(s => s.name === input.server)
-  return { id: part.approval.id, name: input.name ?? '?', server: input.server ?? '?', url: server?.url ?? '', args: JSON.stringify(input.input ?? {}, null, 2) }
+  return { id: part.approval.id, name: input.name ?? '?', server: input.server ?? '?', url: server?.url ?? '', key: server ? mcpToolKey(server.url, input.name ?? '') : '', args: JSON.stringify(input.input ?? {}, null, 2) }
 }
 const answer = (id: string, approved: boolean) =>
   chat.value!.addToolApprovalResponse({ id, approved, reason: approved ? undefined : 'The user declined this action.' })
 
-const copy = (m: UIMessage) => navigator.clipboard.writeText(m.parts.filter(isTextUIPart).map(p => p.text).join('\n\n'))
+// "Always allow": remember this tool here, then run this call.
+async function alwaysAllow(id: string, key: string) {
+  await allow(key)
+  answer(id, true)
+}
+
+// Copy shows "Copied" with a check for two seconds, so it is clear the copy happened.
+const copiedId = ref<string | null>(null)
+let copiedTimer: ReturnType<typeof setTimeout> | undefined
+async function copy(m: UIMessage) {
+  await navigator.clipboard.writeText(m.parts.filter(isTextUIPart).map(p => p.text).join('\n\n'))
+  copiedId.value = m.id
+  clearTimeout(copiedTimer)
+  copiedTimer = setTimeout(() => { copiedId.value = null }, 2000)
+}
+
 </script>
 
 <template>
@@ -182,10 +200,24 @@ const copy = (m: UIMessage) => navigator.clipboard.writeText(m.parts.filter(isTe
       :status="status"
       should-auto-scroll
       class="px-3"
-      :assistant="{ actions: [{ label: 'Copy', icon: 'i-lucide-copy', onClick: (_e, m) => copy(m) }] }"
+      :assistant="{ actions: [] }"
       :user="{ ui: { content: 'text-sm' } }"
       :ui="{ viewport: 'py-4' }"
     >
+      <template #actions="{ message }">
+        <UTooltip v-if="message.role === 'assistant'" :text="copiedId === message.id ? 'Copied' : 'Copy'">
+          <UButton
+            size="sm"
+            :color="copiedId === message.id ? 'success' : 'neutral'"
+            variant="ghost"
+            :icon="copiedId === message.id ? 'i-lucide-copy-check' : 'i-lucide-copy'"
+            :label="copiedId === message.id ? 'Copied' : undefined"
+            :aria-label="copiedId === message.id ? 'Copied' : 'Copy'"
+            data-copy
+            @click="copy(message)"
+          />
+        </UTooltip>
+      </template>
       <template #content="{ message }">
         <template v-if="message.role === 'user'">
           <div v-if="attachedOf(message).length" class="flex flex-wrap gap-1 mb-1.5">
@@ -230,9 +262,10 @@ const copy = (m: UIMessage) => navigator.clipboard.writeText(m.parts.filter(isTe
                 <p class="text-xs text-muted break-all">{{ pendingAction(part)!.url }}</p>
                 <p class="text-xs text-muted">The site's own code runs this action and it may change things there. It only runs if the tab is still on this page.</p>
                 <pre class="text-xs bg-elevated rounded p-2 overflow-x-auto max-h-48">{{ pendingAction(part)!.args }}</pre>
-                <div class="flex gap-2">
+                <div class="flex flex-wrap gap-2">
                   <UButton size="sm" label="Run" icon="i-lucide-play" @click="answer(pendingAction(part)!.id, true)" />
                   <UButton size="sm" label="Decline" color="neutral" variant="outline" @click="answer(pendingAction(part)!.id, false)" />
+                  <UButton size="sm" :label="`Always allow on ${pendingAction(part)!.site}`" :title="`Run ${pendingAction(part)!.name} on ${pendingAction(part)!.site} without asking from now on`" color="neutral" variant="ghost" @click="alwaysAllow(pendingAction(part)!.id, pendingAction(part)!.key)" />
                 </div>
               </div>
               <div
@@ -247,9 +280,10 @@ const copy = (m: UIMessage) => navigator.clipboard.writeText(m.parts.filter(isTe
                 <p class="text-xs text-muted break-all">{{ pendingMcpCall(part)!.url }}</p>
                 <p class="text-xs text-muted">The server does not mark this tool read-only, so it may change things there.</p>
                 <pre class="text-xs bg-elevated rounded p-2 overflow-x-auto max-h-48">{{ pendingMcpCall(part)!.args }}</pre>
-                <div class="flex gap-2">
+                <div class="flex flex-wrap gap-2">
                   <UButton size="sm" label="Run" icon="i-lucide-play" @click="answer(pendingMcpCall(part)!.id, true)" />
                   <UButton size="sm" label="Decline" color="neutral" variant="outline" @click="answer(pendingMcpCall(part)!.id, false)" />
+                  <UButton v-if="pendingMcpCall(part)!.key" size="sm" label="Always allow this tool" color="neutral" variant="ghost" @click="alwaysAllow(pendingMcpCall(part)!.id, pendingMcpCall(part)!.key)" />
                 </div>
               </div>
             </template>
