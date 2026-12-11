@@ -42,14 +42,31 @@ const ownWrites: string[] = []
 // Storage may hand back keys in another order, so compare with sorted keys.
 const canonical = (v: unknown): string => JSON.stringify(v, (_k, x) =>
   x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b))) : x)
+// Keys and tokens live in local and session storage; re-read both so a server's URL and its
+// token always change together.
+async function readKeys() {
+  const local = await chrome.storage.local.get('keys')
+  const session = await chrome.storage.session.get('keys')
+  return { ...(local.keys ?? {}), ...(session.keys ?? {}) } as Record<string, string>
+}
 if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
-  chrome.storage.onChanged.addListener((changes, area) => {
+  chrome.storage.onChanged.addListener(async (changes, area) => {
+    if (!loaded.value) return
+    if (changes.keys && (area === 'local' || area === 'session')) {
+      keys.value = await readKeys()
+      forgetMcpConnections()
+    }
     const next = changes.settings?.newValue as Partial<Settings> | undefined
-    if (area !== 'local' || !next || !loaded.value) return
+    if (area !== 'local' || !next) return
     const i = ownWrites.indexOf(canonical(next))
     if (i >= 0) { ownWrites.splice(0, i + 1); return }
     settings.value.allowedTools = next.allowedTools ?? []
-    if (next.mcpServers) settings.value.mcpServers = next.mcpServers
+    if (next.mcpServers) {
+      // Take the matching tokens first, then the servers, and drop open sessions.
+      keys.value = await readKeys()
+      settings.value.mcpServers = next.mcpServers
+      forgetMcpConnections()
+    }
   })
 }
 
