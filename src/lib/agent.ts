@@ -4,7 +4,7 @@ import { activeTab, listTabs, readTab, screenshotTab, type TabInfo } from './tab
 import { callPageTool, listPageTools } from './webmcp.ts'
 import { keys, normalizeBaseUrl, settings, type Provider } from './settings.ts'
 import { callMcpTool, listMcpTools } from './mcp.ts'
-import { isAllowed, mcpToolKey, pageToolKey } from './permissions.ts'
+import { isStillAllowed, mcpToolKey, pageToolKey, storedSettings } from './permissions.ts'
 
 // The model names a server by the name it was given in Settings.
 function mcpServer(name: string) {
@@ -118,7 +118,8 @@ export const tools = {
 export async function mcpCallNeedsApproval(server: string, name: string) {
   try {
     const s = mcpServer(server)
-    if (s.server.allowAll || isAllowed(mcpToolKey(s.server.url, name))) return false
+    const stored = (await storedSettings()).mcpServers?.find(m => m.id === s.server.id)
+    if (stored?.allowAll || await isStillAllowed(mcpToolKey(s.server.url, name))) return false
     return !(await listMcpTools(s.server, s.token)).find(t => t.name === name)?.readOnly
   } catch {
     return true
@@ -127,7 +128,7 @@ export async function mcpCallNeedsApproval(server: string, name: string) {
 
 // Same for page actions: allowed per site, or marked read-only by the page itself.
 export async function pageCallNeedsApproval(tabId: number, url: string, name: string, frame?: string) {
-  if (isAllowed(pageToolKey(url, name))) return false
+  if (await isStillAllowed(pageToolKey(url, name))) return false
   try {
     const listed = await listPageTools(tabId)
     if (listed.url.split('#')[0] !== url.split('#')[0]) return true

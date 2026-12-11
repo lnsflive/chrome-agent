@@ -297,12 +297,19 @@ try {
     await waitForReply(panel, 2)
     check('always-allowed page action runs without asking next time', (await shop.evaluate(() => cart.length)) === 3 && (await confirm.count()) === 0, String(await shop.evaluate(() => cart.join(','))))
 
-    // Settings lists both, and removing one makes it ask again.
+    // Settings lists both, and removing one makes it ask again, also in another window's panel.
+    const panel2 = await ctx.newPage()
+    await panel2.goto(`chrome-extension://${id}/sidepanel.html`)
+    await panel2.getByRole('button', { name: 'Settings' }).click()
+    await panel2.locator('[data-allowed-tools]').getByText('add_to_cart').waitFor()
     await panel.getByRole('button', { name: 'Settings' }).click()
     const allowed = await panel.locator('[data-allowed-tools]').innerText()
     await panel.screenshot({ path: `${out}/11-always-allowed.png` })
     await panel.getByRole('button', { name: 'Stop allowing add_to_cart' }).click()
     const after = await sw.evaluate(async () => (await chrome.storage.local.get('settings')).settings.allowedTools)
+    const gone = await panel2.locator('[data-allowed-tools]').getByText('add_to_cart').waitFor({ state: 'detached', timeout: 5000 }).then(() => true, () => false)
+    check('removal reaches the panel in another window', gone)
+    await panel2.close()
     check('allowed actions listed in Settings and removable', /add_note/.test(allowed) && /add_to_cart/.test(allowed) && after.length === 1 && /add_note/.test(after[0]), JSON.stringify(after))
     await panel.getByRole('button', { name: 'Back' }).click()
   }

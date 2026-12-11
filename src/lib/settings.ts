@@ -35,8 +35,29 @@ export async function loadSettings() {
   loaded.value = true
 }
 
+// Keep every open panel (one per window) in step: when another panel saves, take its
+// permissions and MCP servers, so a removed permission is not saved back from a stale copy.
+// This panel's own writes are recognised and skipped: their change events can arrive late.
+const ownWrites: string[] = []
+// Storage may hand back keys in another order, so compare with sorted keys.
+const canonical = (v: unknown): string => JSON.stringify(v, (_k, x) =>
+  x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b))) : x)
+if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
+  chrome.storage.onChanged.addListener((changes, area) => {
+    const next = changes.settings?.newValue as Partial<Settings> | undefined
+    if (area !== 'local' || !next || !loaded.value) return
+    const i = ownWrites.indexOf(canonical(next))
+    if (i >= 0) { ownWrites.splice(0, i + 1); return }
+    settings.value.allowedTools = next.allowedTools ?? []
+    if (next.mcpServers) settings.value.mcpServers = next.mcpServers
+  })
+}
+
 export async function saveSettings() {
-  await chrome.storage.local.set({ settings: structuredClone(toRaw(settings.value)) })
+  const value = structuredClone(toRaw(settings.value))
+  ownWrites.push(canonical(value))
+  if (ownWrites.length > 20) ownWrites.shift()
+  await chrome.storage.local.set({ settings: value })
 }
 
 // Provider API keys and MCP server tokens share one store, keyed by their (random) id.
