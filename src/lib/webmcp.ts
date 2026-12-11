@@ -48,7 +48,10 @@ async function listInPage() {
 
 // Runs inside the page (MAIN world). Errors are returned, not thrown, because
 // chrome.scripting does not pass exceptions from injected functions back.
-async function executeInPage(name: string, input: Record<string, unknown>) {
+async function executeInPage(name: string, input: Record<string, unknown>, expectedUrl: string) {
+  const strip = (u: string) => u.split('#')[0]
+  if (strip(location.href) !== strip(expectedUrl))
+    return { error: `The tab is now on ${location.href}, not the page you confirmed (${expectedUrl}). Nothing was run. Call page_tools again.` }
   const mc = (document as unknown as {
     modelContext?: {
       getTools?: () => Promise<Array<{ name: string }>>
@@ -83,12 +86,16 @@ export async function listPageTools(tabId: number): Promise<PageToolList> {
   return { ...base, ...out, note: out.tools.length ? undefined : UNAVAILABLE }
 }
 
-export async function callPageTool(tabId: number, name: string, input: Record<string, unknown> = {}) {
+// The call is bound to the page it was confirmed for: if the tab has moved to another URL since
+// page_tools listed it, nothing runs (checked again inside the page to close the race).
+export async function callPageTool(tabId: number, url: string, name: string, input: Record<string, unknown> = {}) {
   const tab = await chrome.tabs.get(tabId)
   if (!canRead(tab.url ?? '')) throw new Error(`Chrome does not let extensions run on ${tab.url}`)
+  if ((tab.url ?? '').split('#')[0] !== url.split('#')[0])
+    throw new Error(`The tab is now on ${tab.url}, not the page you confirmed (${url}). Nothing was run. Call page_tools again.`)
   let out: { error?: string, navigated?: boolean, result?: unknown } | undefined
   try {
-    const [res] = await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func: executeInPage, args: [name, input] })
+    const [res] = await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func: executeInPage, args: [name, input, url] })
     out = res?.result as typeof out
   } catch (e) {
     // A tool that navigates can unload the page before the injected script returns.

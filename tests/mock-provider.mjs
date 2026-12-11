@@ -37,7 +37,7 @@ function plan(body) {
     const first = listed?.tools?.[0]
     if (/cart/i.test(question) && first && !called.includes('call_page_tool')) {
       const qty = Number(question.match(/(\d+)/)?.[1] ?? 1), item = question.match(/\d+ (\w+)/)?.[1] ?? 'item'
-      return { tool: 'call_page_tool', args: { tabId: listed.tabId, name: first.name, input: { item, qty } } }
+      return { tool: 'call_page_tool', args: { tabId: listed.tabId, url: listed.url, name: first.name, input: { item, qty } } }
     }
     if (!first) return { answer: listed?.note ?? 'This page offers no actions.' }
     const ran = parse(results.at(1))

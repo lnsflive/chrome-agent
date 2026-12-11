@@ -119,7 +119,7 @@ function toolLabel(part: ToolPart) {
 const tabTitles = ref<Record<number, string>>({})
 function pendingAction(part: ToolPart) {
   if (getToolName(part) !== 'call_page_tool' || part.state !== 'approval-requested') return null
-  const input = (part.input ?? {}) as { tabId?: number, name?: string, input?: unknown }
+  const input = (part.input ?? {}) as { tabId?: number, url?: string, name?: string, input?: unknown }
   const tabId = input.tabId
   if (tabId !== undefined && !(tabId in tabTitles.value)) {
     tabTitles.value[tabId] = `tab ${tabId}`
@@ -129,6 +129,7 @@ function pendingAction(part: ToolPart) {
     id: part.approval.id,
     name: input.name ?? '?',
     tab: tabId !== undefined ? tabTitles.value[tabId] : 'unknown tab',
+    url: input.url ?? '',
     args: JSON.stringify(input.input ?? {}, null, 2)
   }
 }
@@ -211,7 +212,8 @@ const copy = (m: UIMessage) => navigator.clipboard.writeText(m.parts.filter(isTe
                   Run <code class="font-semibold">{{ pendingAction(part)!.name }}</code> on
                   <span class="font-medium">{{ pendingAction(part)!.tab }}</span>?
                 </p>
-                <p class="text-xs text-muted">The site's own code runs this action and it may change things there.</p>
+                <p class="text-xs text-muted break-all">{{ pendingAction(part)!.url }}</p>
+                <p class="text-xs text-muted">The site's own code runs this action and it may change things there. It only runs if the tab is still on this page.</p>
                 <pre class="text-xs bg-elevated rounded p-2 overflow-x-auto max-h-48">{{ pendingAction(part)!.args }}</pre>
                 <div class="flex gap-2">
                   <UButton size="sm" label="Run" icon="i-lucide-play" @click="answer(pendingAction(part)!.id, true)" />

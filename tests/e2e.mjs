@@ -35,7 +35,7 @@ const pages = {
   </script>`,
   '/invoice': '<title>Invoice 7731</title><main><h1>Invoice 7731</h1><p>Total due: $4,210.55 by March 9.</p><div style="background:#c026d3;color:white;padding:40px;font-size:40px">PAID</div></main>'
 }
-const server = createServer((req, res) => { res.setHeader('content-type', 'text/html'); res.end(pages[req.url] ?? 'not found') })
+const server = createServer((req, res) => { res.setHeader('content-type', 'text/html'); res.end(pages[req.url.split('?')[0]] ?? 'not found') })
 await new Promise(r => server.listen(0, '127.0.0.1', r))
 const origin = `http://127.0.0.1:${server.address().port}`
 
@@ -170,10 +170,22 @@ try {
     answer = await reply.innerText()
     check('declined page action does not run', (await shop.evaluate(() => cart.length)) === 3 && /not run/.test(answer), answer.replace(/\s+/g, ' ').slice(0, 140))
 
+    // The tab moves to another page while the card waits: Run must not act on the new page.
+    await prompt.fill('Add 4 plums to my cart')
+    await prompt.press('Enter')
+    await confirm.waitFor({ timeout: 30000 })
+    await shop.goto(`${origin}/shop?other`)
+    await confirm.getByRole('button', { name: 'Run' }).click()
+    reply = await waitForReply(panel, 4)
+    answer = await reply.innerText()
+    await reply.getByRole('button', { name: /page action/ }).last().click()
+    const refused = await reply.locator('pre').allInnerTexts()
+    check('confirmed action is refused after the tab navigates', (await shop.evaluate(() => cart.length)) === 0 && /not the page you confirmed/.test(refused.join(' ')), refused.join(' ').slice(0, 140))
+
     await recipe.bringToFront()
     await prompt.fill('What page actions does this page offer?')
     await prompt.press('Enter')
-    reply = await waitForReply(panel, 4)
+    reply = await waitForReply(panel, 6)
     answer = await reply.innerText()
     check('page without WebMCP reports no tools', /offers no WebMCP tools/.test(answer), answer.replace(/\s+/g, ' ').slice(0, 140))
   }
