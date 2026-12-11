@@ -51,6 +51,7 @@ The model sees your browser through tools. It can list every open tab, read a ta
 a screenshot, and it decides when to use them. It does not click or type in pages. On sites that
 expose actions to agents through [WebMCP](https://developer.chrome.com/docs/ai/webmcp/imperative-api),
 it can list those actions and run one, and every run waits for you to confirm it in the panel.
+It can also use the tools of MCP servers you add, such as your own services.
 
 ## Features
 
@@ -66,6 +67,12 @@ it can list those actions and run one, and every run waits for you to confirm it
   action is refused. Actions from same-origin iframes are named by frame, and the card says which
   iframe will run. WebMCP is an origin trial: on other sites enable
   `chrome://flags/#enable-webmcp-testing`, otherwise every page reports that it offers no actions.
+- **MCP servers.** Add any MCP server that speaks Streamable HTTP, with an optional bearer token,
+  under **MCP servers** in Settings. Saving checks the connection and shows how many tools it has.
+  The model lists them with `mcp_tools` and calls one with `call_mcp_tool`, naming the server by
+  the name you gave it. A tool the server marks read-only (`readOnlyHint`) runs at once; any other
+  shows a card with the tool, the server and the exact arguments, and runs only after **Run**.
+  Servers work from every tab, unlike page actions, which exist only while their page is open.
 - **Model discovery.** Models come from each provider's `/models` endpoint, grouped by provider,
   with context size where the provider reports it. Embedding, audio and image models are filtered
   out. **Refresh** re-discovers them.
@@ -90,7 +97,8 @@ it can list those actions and run one, and every run waits for you to confirm it
 Everything runs in the side panel; there is no server. The background worker only opens the panel.
 Each message builds an AI SDK `ToolLoopAgent` for the chosen provider and model and runs it in the
 panel through `DirectChatTransport`. The agent loops through tool calls (`list_tabs`, `read_tab`,
-`screenshot_tab`, `page_tools`, `call_page_tool`) until the model answers, up to 25 steps.
+`screenshot_tab`, `page_tools`, `call_page_tool`, `mcp_tools`, `call_mcp_tool`) until the model
+answers, up to 25 steps.
 
 Page actions run in the page's main world through `chrome.scripting.executeScript`, since the
 tools are the page's own JavaScript: `page_tools` returns `document.modelContext.getTools()`, and
@@ -98,6 +106,12 @@ tools are the page's own JavaScript: `page_tools` returns `document.modelContext
 `call_page_tool` is marked `user-approval` in the agent's `toolApproval`, so the AI SDK stops before
 running it and the panel shows a confirmation. Run or Decline answers the approval, and the chat
 continues the same reply (`sendAutomaticallyWhen`).
+
+MCP servers are reached with a small Streamable HTTP client (`src/lib/mcp.ts`): `initialize`, then
+`tools/list` and `tools/call`, keeping the server's `Mcp-Session-Id` and opening a new session if
+the server forgets it. Responses may be JSON or an event stream. The panel fetches the server
+directly, which the extension's host permission allows without CORS. `call_mcp_tool`'s approval is
+a function: it asks the user unless the listed tool is marked read-only.
 
 Screenshot results are sent back as image parts inside the tool result
 (`supportsMultiPartToolContent`), so the model sees the picture instead of a base64 string. Tab
@@ -168,7 +182,10 @@ takes a screenshot, restores the active tab afterwards, shows attached tabs as c
 an attached tab in a follow-up. On a sample shop page with one WebMCP tool it checks that a page
 action waits for confirmation, runs after **Run**, does not run after **Decline**, is refused if
 the tab moved to another page before **Run**, runs an iframe's action in that iframe when the page
-offers one with the same name, refuses such a name when no frame is given, and that a page without WebMCP reports no actions. The shop page uses Chrome's API when it is enabled and a
+offers one with the same name, refuses such a name when no frame is given, and that a page without WebMCP reports no actions.
+Against a sample MCP server with a token it checks that a wrong token is refused, that a read-only
+tool runs without asking, and that a tool that writes waits for **Run** and does not run after
+**Decline**. The shop page uses Chrome's API when it is enabled and a
 stand-in with the same shape otherwise. It also checks model discovery, that the key is stored but never
 displayed, and that chats are saved. Set `CA_CHROME` to choose the browser binary. Screenshots
 from the run are written to `.probe/`.
@@ -182,13 +199,14 @@ shortcut are Chrome's own.
 
 ## Privacy and storage
 
-- Requests go directly from the panel to the provider you configure. Nothing else is contacted.
+- Requests go directly from the panel to the providers and MCP servers you configure. Nothing else
+  is contacted.
 - Providers, the chosen model and chats are stored in `chrome.storage.local`. Screenshots are not
   saved with chats.
 - API keys are stored in `chrome.storage.local` when **Remember key on this device** is on, and in
   `chrome.storage.session` otherwise, which Chrome clears when it closes. Either way the key is
   plain text inside your Chrome profile, readable by anyone with access to your account on the
-  machine. Removing a provider deletes its key.
+  machine. Removing a provider deletes its key. MCP server tokens are kept the same way.
 - The extension asks for access to all sites so it can read and capture any tab you ask about,
   and run a site's WebMCP actions after you confirm each one. A page action is the site's own code
   and can change things on that site (add to a cart, save a record) as your signed-in user.

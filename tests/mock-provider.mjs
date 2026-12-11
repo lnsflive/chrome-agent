@@ -45,6 +45,22 @@ function plan(body) {
     if (!called.includes('call_page_tool')) return { answer: `This page offers: ${listed.tools.map(t => t.name).join(', ')}.` }
     return { answer: ran?.result ? `Done. Cart now has ${ran.result.count} items.` : 'The action was not run.' }
   }
+  // MCP server tools: look them up, then call the read-only list or the note writer.
+  if (/notes?\b/i.test(question)) {
+    if (!called.includes('mcp_tools')) return { tool: 'mcp_tools', args: {} }
+    const listed = parse(results.at(0))
+    const server = listed?.servers?.[0]
+    if (!server?.tools) return { answer: `No MCP tools: ${server?.error ?? listed?.note ?? 'none'}` }
+    const add = question.match(/add a note:?\s*(.+)/i)?.[1]
+    if (!called.includes('call_mcp_tool')) {
+      return add
+        ? { tool: 'call_mcp_tool', args: { server: server.server, name: 'add_note', input: { text: add } } }
+        : { tool: 'call_mcp_tool', args: { server: server.server, name: 'list_notes', input: {} } }
+    }
+    const ran = parse(results.at(1))
+    if (!ran?.result) return { answer: 'The MCP tool was not run.' }
+    return { answer: add ? `Saved. You now have ${ran.result.count} notes.` : `Your notes: ${ran.result.notes.join('; ')}.` }
+  }
   if (/tabs.*open|open tabs/i.test(question) && !called.includes('list_tabs')) return { tool: 'list_tabs', args: {} }
   if (!/tabs.*open|open tabs/i.test(question) && !called.includes('read_tab')) return { tool: 'read_tab', args: { tabId } }
   if (/look|color|colour|visual|screenshot/i.test(question) && !called.includes('screenshot_tab')) return { tool: 'screenshot_tab', args: { tabId } }
@@ -107,6 +123,39 @@ export function startMockProvider(port = 0) {
     res.writeHead(404, cors); res.end()
   })
   return new Promise(resolve => server.listen(port, '127.0.0.1', () => resolve({ server, url: `http://127.0.0.1:${server.address().port}/v1` })))
+}
+
+// A Streamable HTTP MCP server with a bearer token, a session id, and two tools: list_notes
+// (read-only, answered as JSON) and add_note (writes, answered as an event stream).
+export function startMockMcp(token = 'mcp-token-not-secret') {
+  const notes = ['water the plants']
+  const tools = [
+    { name: 'list_notes', description: 'List your notes.', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
+    { name: 'add_note', description: 'Add a note.', inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] } }
+  ]
+  const server = createServer((req, res) => {
+    let raw = ''
+    req.on('data', d => { raw += d })
+    req.on('end', () => {
+      if (req.headers.authorization !== `Bearer ${token}`) { res.writeHead(403, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'bad token' } })) }
+      const msg = JSON.parse(raw)
+      if (msg.method !== 'initialize' && req.headers['mcp-session-id'] !== 's-1') { res.writeHead(404); return res.end() }
+      if (msg.id === undefined) { res.writeHead(202); return res.end() }
+      const reply = result => JSON.stringify({ jsonrpc: '2.0', id: msg.id, result })
+      const text = v => ({ content: [{ type: 'text', text: JSON.stringify(v) }] })
+      if (msg.method === 'initialize') { res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 's-1' }); return res.end(reply({ protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'notes', version: '1' } })) }
+      if (msg.method === 'tools/list') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(reply({ tools })) }
+      if (msg.method === 'tools/call' && msg.params.name === 'list_notes') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(reply(text({ notes }))) }
+      if (msg.method === 'tools/call' && msg.params.name === 'add_note') {
+        notes.push(msg.params.arguments.text)
+        res.writeHead(200, { 'content-type': 'text/event-stream' })
+        res.write(': keepalive\n\n')
+        return res.end(`event: message\ndata: ${reply(text({ count: notes.length }))}\n\n`)
+      }
+      res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'unknown method' } }))
+    })
+  })
+  return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve({ server, notes, token, url: `http://127.0.0.1:${server.address().port}/mcp` })))
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

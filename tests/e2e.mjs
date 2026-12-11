@@ -2,7 +2,7 @@
 // With no settings it runs against tests/mock-provider.mjs, so no API key is needed.
 // Against a real provider: CA_BASE_URL=https://…/v1 CA_KEY=… CA_MODELS=model-a,model-b node tests/e2e.mjs
 import { chromium } from 'playwright-core'
-import { startMockProvider } from './mock-provider.mjs'
+import { startMockMcp, startMockProvider } from './mock-provider.mjs'
 import { createServer } from 'node:http'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -13,6 +13,7 @@ const out = resolve(import.meta.dirname, '../.probe')
 const exe = process.env.CA_CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome`
 const mock = process.env.CA_BASE_URL ? null : await startMockProvider()
 const baseUrl = process.env.CA_BASE_URL ?? mock.url, key = process.env.CA_KEY ?? 'mock-key-not-secret'
+const mcp = await startMockMcp()
 const models = (process.env.CA_MODELS ?? (mock ? 'demo-claude,demo-gpt' : '')).split(',').filter(Boolean)
 if (!models.length) throw new Error('Set CA_MODELS when CA_BASE_URL is set')
 
@@ -78,7 +79,7 @@ try {
   await panel.screenshot({ path: `${out}/01-settings-empty.png` })
   check('first run shows settings', true)
 
-  await panel.getByRole('button', { name: 'Add' }).click()
+  await panel.getByRole('button', { name: 'Add', exact: true }).click()
   await panel.getByRole('menuitem', { name: 'Custom / gateway' }).click()
   await panel.getByPlaceholder('My gateway').fill('Test gateway')
   await panel.getByPlaceholder('https://api.openai.com/v1').fill(baseUrl)
@@ -93,6 +94,20 @@ try {
   })
   check('key in chrome.storage.local, models cached', stored.hasKey === 1 && stored.providers === 1 && stored.modelCaches === 1, JSON.stringify(stored))
   await panel.screenshot({ path: `${out}/03-settings-saved.png` })
+
+  // An MCP server: a wrong token is refused, the right one lists its tools.
+  await panel.getByRole('button', { name: 'Add MCP server' }).click()
+  await panel.getByPlaceholder('my-service').fill('notes')
+  await panel.getByPlaceholder('https://example.com/mcp').fill(mcp.url)
+  await panel.getByPlaceholder('Optional').fill('wrong-token')
+  await panel.getByRole('button', { name: 'Save' }).click()
+  await panel.getByText(/bad token/).first().waitFor()
+  check('MCP server with a wrong token is refused', await panel.getByPlaceholder('my-service').isVisible())
+  await panel.getByPlaceholder('Optional').fill(mcp.token)
+  await panel.getByRole('button', { name: 'Save' }).click()
+  await panel.getByText('2 tools', { exact: true }).waitFor()
+  check('MCP server saved with its tools', (await panel.getByText(mcp.url).count()) === 1)
+  await panel.screenshot({ path: `${out}/03b-mcp-saved.png` })
 
   await panel.getByRole('button', { name: 'Back' }).click()
   await panel.getByText('What can I help with?').waitFor()
@@ -216,8 +231,39 @@ try {
     check('page without WebMCP reports no tools', /offers no WebMCP tools/.test(answer), answer.replace(/\s+/g, ' ').slice(0, 140))
   }
 
+  // MCP tools: a read-only tool runs at once; one that writes waits for Run.
+  {
+    await panel.getByRole('button', { name: 'New chat' }).click()
+    const prompt = panel.getByPlaceholder(/Ask about this tab/)
+    await prompt.fill('What notes do I have?')
+    await prompt.press('Enter')
+    let reply = await waitForReply(panel, 0)
+    let answer = await reply.innerText()
+    check('read-only MCP tool runs without asking', /water the plants/.test(answer) && (await panel.locator('[data-mcp-confirm]').count()) === 0, answer.replace(/\s+/g, ' ').slice(0, 140))
+
+    await prompt.fill('Add a note: buy lemons')
+    await prompt.press('Enter')
+    const confirm = panel.locator('[data-mcp-confirm]')
+    await confirm.waitFor({ timeout: 30000 })
+    const card = await confirm.innerText()
+    check('MCP tool that writes waits for confirmation', /add_note/.test(card) && /notes/.test(card) && /buy lemons/.test(card) && mcp.notes.length === 1, card.replace(/\s+/g, ' ').slice(0, 140))
+    await panel.screenshot({ path: `${out}/10-mcp-confirm.png` })
+    await confirm.getByRole('button', { name: 'Run' }).click()
+    reply = await waitForReply(panel, 2)
+    answer = await reply.innerText()
+    check('confirmed MCP tool runs', mcp.notes.at(-1) === 'buy lemons' && /2 notes/.test(answer), answer.replace(/\s+/g, ' ').slice(0, 140))
+
+    await prompt.fill('Add a note: sell pears')
+    await prompt.press('Enter')
+    await confirm.waitFor({ timeout: 30000 })
+    await confirm.getByRole('button', { name: 'Decline' }).click()
+    reply = await waitForReply(panel, 4)
+    answer = await reply.innerText()
+    check('declined MCP tool does not run', mcp.notes.length === 2 && /not run/.test(answer), answer.replace(/\s+/g, ' ').slice(0, 140))
+  }
+
   const chats = await sw.evaluate(async () => (await chrome.storage.local.get('chats')).chats?.length ?? 0)
-  check('chats saved to history', chats === models.length + 1, `${chats} saved`)
+  check('chats saved to history', chats === models.length + 2, `${chats} saved`)
   await panel.getByRole('button', { name: 'Chat history' }).click()
   await panel.waitForTimeout(500)
   await panel.screenshot({ path: `${out}/07-history.png` })
@@ -225,7 +271,7 @@ try {
   check('run completed', false, e.message.split('\n')[0])
   await ctx.pages().at(-1)?.screenshot({ path: `${out}/error.png` }).catch(() => {})
 } finally {
-  await ctx.close(); server.close(); mock?.server.close(); rmSync(profile, { recursive: true, force: true })
+  await ctx.close(); server.close(); mock?.server.close(); mcp.server.close(); rmSync(profile, { recursive: true, force: true })
   writeFileSync(`${out}/results.json`, JSON.stringify(results, null, 2))
   process.exitCode = results.every(r => r.ok) ? 0 : 1
 }

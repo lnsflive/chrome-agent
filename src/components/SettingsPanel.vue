@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
-import { keys, listModels, loadModels, normalizeBaseUrl, removeProvider, saveKey, saveSettings, settings, type Provider } from '../lib/settings'
+import { keys, listModels, loadModels, normalizeBaseUrl, removeMcpServer, removeProvider, saveKey, saveMcpServer, saveSettings, settings, type Provider } from '../lib/settings'
+import { listMcpTools, type McpServer } from '../lib/mcp'
 
 const emit = defineEmits<{ close: [] }>()
 const toast = useToast()
@@ -61,16 +62,72 @@ async function remove(p: Provider) {
   await removeProvider(p.id)
   editing.value = false
 }
+
+// MCP servers: a Streamable HTTP URL and an optional bearer token, kept like a provider key.
+const blankMcp = () => ({ id: '', name: '', url: '', token: '', remember: true })
+const mcpForm = ref(blankMcp())
+const mcpEditing = ref(false)
+const toolCounts = ref<Record<string, number>>({})
+
+function editMcp(s?: McpServer) {
+  mcpForm.value = Object.assign(blankMcp(), s ? { ...s, token: keys.value[s.id] ?? '' } : {})
+  mcpEditing.value = true
+}
+
+const mcpFromForm = (): McpServer => ({
+  id: mcpForm.value.id || crypto.randomUUID(),
+  name: mcpForm.value.name.trim() || new URL(mcpForm.value.url.trim()).host,
+  url: mcpForm.value.url.trim(),
+  remember: mcpForm.value.remember
+})
+
+async function testMcp(server = mcpFromForm()) {
+  testing.value = true
+  try {
+    const tools = await listMcpTools(server, mcpForm.value.token, true)
+    if (!tools.length) throw new Error('The server lists no tools. Check the token.')
+    toolCounts.value = { ...toolCounts.value, [server.id]: tools.length }
+    toast.add({ title: 'Connected', description: `${tools.length} tools available`, color: 'success', icon: 'i-lucide-check' })
+    return true
+  } catch (e) {
+    toast.add({ title: 'Connection failed', description: String((e as Error).message), color: 'error', icon: 'i-lucide-circle-x' })
+    return false
+  } finally {
+    testing.value = false
+  }
+}
+
+async function saveMcp() {
+  const server = mcpFromForm()
+  if (settings.value.mcpServers.some(s => s.name === server.name && s.id !== server.id)) {
+    toast.add({ title: 'Name in use', description: 'Each MCP server needs its own name: the model calls it by name.', color: 'error', icon: 'i-lucide-circle-x' })
+    return
+  }
+  if (!(await testMcp(server))) return
+  await saveMcpServer(server, mcpForm.value.token)
+  mcpEditing.value = false
+}
+
+async function removeMcp() {
+  await removeMcpServer(mcpForm.value.id)
+  mcpEditing.value = false
+}
+
+function back() {
+  if (editing.value) editing.value = false
+  else if (mcpEditing.value) mcpEditing.value = false
+  else emit('close')
+}
 </script>
 
 <template>
   <div class="flex flex-col h-full">
     <header class="flex items-center gap-2 px-3 h-12 border-b border-default shrink-0">
-      <UButton icon="i-lucide-arrow-left" color="neutral" variant="ghost" size="sm" aria-label="Back" @click="editing ? editing = false : emit('close')" />
-      <h1 class="font-semibold text-sm">{{ editing ? (form.id ? 'Edit provider' : 'Add provider') : 'Settings' }}</h1>
+      <UButton icon="i-lucide-arrow-left" color="neutral" variant="ghost" size="sm" aria-label="Back" @click="back" />
+      <h1 class="font-semibold text-sm">{{ editing ? (form.id ? 'Edit provider' : 'Add provider') : mcpEditing ? (mcpForm.id ? 'Edit MCP server' : 'Add MCP server') : 'Settings' }}</h1>
     </header>
 
-    <div v-if="!editing" class="p-4 space-y-6 overflow-y-auto">
+    <div v-if="!editing && !mcpEditing" class="p-4 space-y-6 overflow-y-auto">
       <section class="space-y-2">
         <div class="flex items-center justify-between">
           <h2 class="text-sm font-medium">Providers</h2>
@@ -96,12 +153,34 @@ async function remove(p: Provider) {
       </section>
 
       <section class="space-y-2">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-medium">MCP servers</h2>
+          <UButton icon="i-lucide-plus" label="Add" size="xs" variant="soft" aria-label="Add MCP server" @click="editMcp()" />
+        </div>
+        <p v-if="!settings.mcpServers.length" class="text-sm text-muted">
+          Give the assistant tools from your own services: any MCP server over Streamable HTTP, with an optional bearer token.
+        </p>
+        <UCard v-for="s in settings.mcpServers" :key="s.id" :ui="{ body: 'p-3 sm:p-3' }">
+          <div class="flex items-center gap-3">
+            <UIcon name="i-lucide-plug" class="size-4 text-muted shrink-0" />
+            <div class="min-w-0 flex-1">
+              <p class="text-sm font-medium truncate">{{ s.name }}</p>
+              <p class="text-xs text-muted truncate">{{ s.url }}</p>
+            </div>
+            <UBadge v-if="toolCounts[s.id]" :label="`${toolCounts[s.id]} tools`" color="neutral" variant="subtle" size="sm" />
+            <UBadge v-if="keys[s.id] && !s.remember" label="Session" color="neutral" variant="subtle" size="sm" />
+            <UButton icon="i-lucide-pencil" color="neutral" variant="ghost" size="xs" aria-label="Edit" @click="editMcp(s)" />
+          </div>
+        </UCard>
+      </section>
+
+      <section class="space-y-2">
         <h2 class="text-sm font-medium">Custom instructions</h2>
         <UTextarea v-model="settings.systemPrompt" :rows="4" autoresize class="w-full" placeholder="Added to every conversation, e.g. “Answer in Spanish.”" @blur="saveSettings()" />
       </section>
     </div>
 
-    <form v-else class="p-4 space-y-4 overflow-y-auto" @submit.prevent="save">
+    <form v-else-if="editing" class="p-4 space-y-4 overflow-y-auto" @submit.prevent="save">
       <UFormField label="Name">
         <UInput v-model="form.name" placeholder="My gateway" class="w-full" />
       </UFormField>
@@ -120,6 +199,28 @@ async function remove(p: Provider) {
         <UButton type="submit" label="Save" :loading="testing" />
         <UButton label="Test connection" color="neutral" variant="outline" :loading="testing" @click="test" />
         <UButton v-if="form.id" label="Remove" color="error" variant="ghost" class="ms-auto" @click="remove(form as Provider)" />
+      </div>
+    </form>
+
+    <form v-else-if="mcpEditing" class="p-4 space-y-4 overflow-y-auto" @submit.prevent="saveMcp">
+      <UFormField label="Name" hint="The model calls it by this name">
+        <UInput v-model="mcpForm.name" placeholder="my-service" class="w-full" />
+      </UFormField>
+      <UFormField label="URL" required>
+        <UInput v-model="mcpForm.url" placeholder="https://example.com/mcp" class="w-full" required type="url" />
+      </UFormField>
+      <UFormField label="Bearer token">
+        <UInput v-model="mcpForm.token" :type="showKey ? 'text' : 'password'" placeholder="Optional" class="w-full" autocomplete="off" :ui="{ trailing: 'pe-1' }">
+          <template #trailing>
+            <UButton :icon="showKey ? 'i-lucide-eye-off' : 'i-lucide-eye'" color="neutral" variant="link" size="sm" :aria-label="showKey ? 'Hide token' : 'Show token'" @click="showKey = !showKey" />
+          </template>
+        </UInput>
+      </UFormField>
+      <USwitch v-model="mcpForm.remember" label="Remember token on this device" :description="mcpForm.remember ? 'Stored in this Chrome profile until you remove it.' : 'Kept until Chrome closes.'" />
+      <div class="flex gap-2 pt-2">
+        <UButton type="submit" label="Save" :loading="testing" />
+        <UButton label="Test connection" color="neutral" variant="outline" :loading="testing" @click="testMcp()" />
+        <UButton v-if="mcpForm.id" label="Remove" color="error" variant="ghost" class="ms-auto" @click="removeMcp" />
       </div>
     </form>
   </div>

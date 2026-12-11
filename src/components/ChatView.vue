@@ -96,7 +96,9 @@ const TOOL_LABELS: Record<string, [string, string]> = {
   read_tab: ['Read page', 'i-lucide-file-text'],
   screenshot_tab: ['Took screenshot', 'i-lucide-camera'],
   page_tools: ['Checked page actions', 'i-lucide-list-checks'],
-  call_page_tool: ['Ran page action', 'i-lucide-zap']
+  call_page_tool: ['Ran page action', 'i-lucide-zap'],
+  mcp_tools: ['Checked MCP tools', 'i-lucide-plug'],
+  call_mcp_tool: ['Called MCP tool', 'i-lucide-plug-zap']
 }
 
 type ToolPart = Parameters<typeof getToolName>[0]
@@ -110,6 +112,11 @@ function toolLabel(part: ToolPart) {
     if (part.state === 'approval-requested') label = 'Asks to run page action'
     if (part.state === 'output-denied') [label, icon] = ['Declined page action', 'i-lucide-ban']
     return { label, icon, suffix: input?.name }
+  }
+  if (name === 'call_mcp_tool') {
+    if (part.state === 'approval-requested') label = 'Asks to call MCP tool'
+    if (part.state === 'output-denied') [label, icon] = ['Declined MCP tool', 'i-lucide-ban']
+    return { label, icon, suffix: input?.name ? `${(input as { server?: string }).server} · ${input.name}` : undefined }
   }
   const suffix = output?.title ?? (input?.tabId ? `tab ${input.tabId}` : undefined)
   return { label, icon, suffix }
@@ -133,6 +140,13 @@ function pendingAction(part: ToolPart) {
     frame: input.frame && input.frame !== 'top' ? `iframe ${input.frame}` : '',
     args: JSON.stringify(input.input ?? {}, null, 2)
   }
+}
+// MCP tools that are not read-only change things in that service: each waits for the user too.
+function pendingMcpCall(part: ToolPart) {
+  if (getToolName(part) !== 'call_mcp_tool' || part.state !== 'approval-requested') return null
+  const input = (part.input ?? {}) as { server?: string, name?: string, input?: unknown }
+  const server = settings.value.mcpServers.find(s => s.name === input.server)
+  return { id: part.approval.id, name: input.name ?? '?', server: input.server ?? '?', url: server?.url ?? '', args: JSON.stringify(input.input ?? {}, null, 2) }
 }
 const answer = (id: string, approved: boolean) =>
   chat.value!.addToolApprovalResponse({ id, approved, reason: approved ? undefined : 'The user declined this action.' })
@@ -219,6 +233,23 @@ const copy = (m: UIMessage) => navigator.clipboard.writeText(m.parts.filter(isTe
                 <div class="flex gap-2">
                   <UButton size="sm" label="Run" icon="i-lucide-play" @click="answer(pendingAction(part)!.id, true)" />
                   <UButton size="sm" label="Decline" color="neutral" variant="outline" @click="answer(pendingAction(part)!.id, false)" />
+                </div>
+              </div>
+              <div
+                v-if="pendingMcpCall(part)"
+                class="rounded-md border border-warning/40 bg-warning/5 p-3 space-y-2 text-sm"
+                data-mcp-confirm
+              >
+                <p>
+                  Call <code class="font-semibold">{{ pendingMcpCall(part)!.name }}</code> on
+                  <span class="font-medium">{{ pendingMcpCall(part)!.server }}</span>?
+                </p>
+                <p class="text-xs text-muted break-all">{{ pendingMcpCall(part)!.url }}</p>
+                <p class="text-xs text-muted">The server does not mark this tool read-only, so it may change things there.</p>
+                <pre class="text-xs bg-elevated rounded p-2 overflow-x-auto max-h-48">{{ pendingMcpCall(part)!.args }}</pre>
+                <div class="flex gap-2">
+                  <UButton size="sm" label="Run" icon="i-lucide-play" @click="answer(pendingMcpCall(part)!.id, true)" />
+                  <UButton size="sm" label="Decline" color="neutral" variant="outline" @click="answer(pendingMcpCall(part)!.id, false)" />
                 </div>
               </div>
             </template>
