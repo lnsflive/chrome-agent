@@ -4,6 +4,7 @@ import { activeTab, listTabs, readTab, screenshotTab, type TabInfo } from './tab
 import { callPageTool, listPageTools } from './webmcp.ts'
 import { keys, normalizeBaseUrl, settings, type Provider } from './settings.ts'
 import { callMcpTool, listMcpTools } from './mcp.ts'
+import { isStillAllowed, mcpToolKey, pageToolKey, storedSettings } from './permissions.ts'
 
 // The model names a server by the name it was given in Settings.
 function mcpServer(name: string) {
@@ -112,11 +113,27 @@ export const tools = {
   })
 }
 
-// Only a tool the server marks read-only runs without asking.
+// A tool runs without asking when its server marks it read-only, when the user allowed that
+// tool (or the whole server) with "Always allow", and otherwise waits for Run/Decline.
 export async function mcpCallNeedsApproval(server: string, name: string) {
   try {
     const s = mcpServer(server)
+    const stored = (await storedSettings()).mcpServers?.find(m => m.id === s.server.id)
+    if (stored?.allowAll || await isStillAllowed(mcpToolKey(s.server.url, name))) return false
     return !(await listMcpTools(s.server, s.token)).find(t => t.name === name)?.readOnly
+  } catch {
+    return true
+  }
+}
+
+// Same for page actions: allowed per site, or marked read-only by the page itself.
+export async function pageCallNeedsApproval(tabId: number, url: string, name: string, frame?: string) {
+  if (await isStillAllowed(pageToolKey(url, name))) return false
+  try {
+    const listed = await listPageTools(tabId)
+    if (listed.url.split('#')[0] !== url.split('#')[0]) return true
+    const matches = listed.tools.filter(t => t.name === name && (!frame || t.frame === frame))
+    return !(matches.length === 1 && matches[0]!.annotations?.readOnlyHint === true)
   } catch {
     return true
   }
@@ -124,7 +141,8 @@ export async function mcpCallNeedsApproval(server: string, name: string) {
 
 // Every call that can change a page or a service waits for the user in the side panel.
 export const toolApproval = {
-  call_page_tool: 'user-approval',
+  call_page_tool: async ({ tabId, url, name, frame }: { tabId: number, url: string, name: string, frame?: string }) =>
+    (await pageCallNeedsApproval(tabId, url, name, frame)) ? 'user-approval' : 'not-applicable',
   call_mcp_tool: async ({ server, name }: { server: string, name: string }) => (await mcpCallNeedsApproval(server, name)) ? 'user-approval' : 'not-applicable'
 } as const
 

@@ -17,9 +17,11 @@ export interface Settings {
   model: string | null
   systemPrompt: string
   mcpServers: McpServer[]
+  // Actions the user chose "Always allow" for; see permissions.ts.
+  allowedTools: string[]
 }
 
-const DEFAULTS: Settings = { providers: [], providerId: null, model: null, systemPrompt: '', mcpServers: [] }
+const DEFAULTS: Settings = { providers: [], providerId: null, model: null, systemPrompt: '', mcpServers: [], allowedTools: [] }
 
 export const settings = ref<Settings>({ ...DEFAULTS })
 export const keys = ref<Record<string, string>>({})
@@ -33,8 +35,46 @@ export async function loadSettings() {
   loaded.value = true
 }
 
+// Keep every open panel (one per window) in step: when another panel saves, take its
+// permissions and MCP servers, so a removed permission is not saved back from a stale copy.
+// This panel's own writes are recognised and skipped: their change events can arrive late.
+const ownWrites: string[] = []
+// Storage may hand back keys in another order, so compare with sorted keys.
+const canonical = (v: unknown): string => JSON.stringify(v, (_k, x) =>
+  x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b))) : x)
+// Keys and tokens live in local and session storage; re-read both so a server's URL and its
+// token always change together.
+async function readKeys() {
+  const local = await chrome.storage.local.get('keys')
+  const session = await chrome.storage.session.get('keys')
+  return { ...(local.keys ?? {}), ...(session.keys ?? {}) } as Record<string, string>
+}
+if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
+  chrome.storage.onChanged.addListener(async (changes, area) => {
+    if (!loaded.value) return
+    if (changes.keys && (area === 'local' || area === 'session')) {
+      keys.value = await readKeys()
+      forgetMcpConnections()
+    }
+    const next = changes.settings?.newValue as Partial<Settings> | undefined
+    if (area !== 'local' || !next) return
+    const i = ownWrites.indexOf(canonical(next))
+    if (i >= 0) { ownWrites.splice(0, i + 1); return }
+    settings.value.allowedTools = next.allowedTools ?? []
+    if (next.mcpServers) {
+      // Take the matching tokens first, then the servers, and drop open sessions.
+      keys.value = await readKeys()
+      settings.value.mcpServers = next.mcpServers
+      forgetMcpConnections()
+    }
+  })
+}
+
 export async function saveSettings() {
-  await chrome.storage.local.set({ settings: structuredClone(toRaw(settings.value)) })
+  const value = structuredClone(toRaw(settings.value))
+  ownWrites.push(canonical(value))
+  if (ownWrites.length > 20) ownWrites.shift()
+  await chrome.storage.local.set({ settings: value })
 }
 
 // Provider API keys and MCP server tokens share one store, keyed by their (random) id.

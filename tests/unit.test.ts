@@ -50,3 +50,10 @@ test('restricted pages are not readable', () => {
     assert.equal(canRead(url), false, url)
   assert.equal(canRead('https://example.com'), true)
 })
+
+test('page permissions are per site, and per file for pages without an origin', async () => {
+  const { pageToolKey } = await import('../src/lib/permissions.ts')
+  assert.equal(pageToolKey('https://shop.example/a?x#y', 'add'), pageToolKey('https://shop.example/b', 'add'))
+  assert.notEqual(pageToolKey('file:///home/a.html', 'add'), pageToolKey('file:///home/b.html', 'add'))
+  assert.equal(pageToolKey('file:///home/a.html#top', 'add'), 'page file:///home/a.html add')
+})
