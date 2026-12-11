@@ -34,10 +34,11 @@ function plan(body) {
   if (/cart|page actions/i.test(question)) {
     if (!called.includes('page_tools')) return { tool: 'page_tools', args: { tabId: activeId } }
     const listed = parse(results.at(0))
-    const first = listed?.tools?.[0]
+    // The shop has the same tool in the page and in a gift-wrap iframe: pick by the question.
+    const first = listed?.tools?.find(t => /gift/i.test(question) ? t.frame !== 'top' : t.frame === 'top') ?? listed?.tools?.[0]
     if (/cart/i.test(question) && first && !called.includes('call_page_tool')) {
       const qty = Number(question.match(/(\d+)/)?.[1] ?? 1), item = question.match(/\d+ (\w+)/)?.[1] ?? 'item'
-      return { tool: 'call_page_tool', args: { tabId: listed.tabId, url: listed.url, name: first.name, input: { item, qty } } }
+      return { tool: 'call_page_tool', args: { tabId: listed.tabId, url: listed.url, name: first.name, ...(/any frame/i.test(question) ? {} : { frame: first.frame }), input: { item, qty } } }
     }
     if (!first) return { answer: listed?.note ?? 'This page offers no actions.' }
     const ran = parse(results.at(1))

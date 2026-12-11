@@ -119,7 +119,7 @@ function toolLabel(part: ToolPart) {
 const tabTitles = ref<Record<number, string>>({})
 function pendingAction(part: ToolPart) {
   if (getToolName(part) !== 'call_page_tool' || part.state !== 'approval-requested') return null
-  const input = (part.input ?? {}) as { tabId?: number, url?: string, name?: string, input?: unknown }
+  const input = (part.input ?? {}) as { tabId?: number, url?: string, name?: string, frame?: string, input?: unknown }
   const tabId = input.tabId
   if (tabId !== undefined && !(tabId in tabTitles.value)) {
     tabTitles.value[tabId] = `tab ${tabId}`
@@ -130,6 +130,7 @@ function pendingAction(part: ToolPart) {
     name: input.name ?? '?',
     tab: tabId !== undefined ? tabTitles.value[tabId] : 'unknown tab',
     url: input.url ?? '',
+    frame: input.frame && input.frame !== 'top' ? `iframe ${input.frame}` : '',
     args: JSON.stringify(input.input ?? {}, null, 2)
   }
 }
@@ -210,7 +211,7 @@ const copy = (m: UIMessage) => navigator.clipboard.writeText(m.parts.filter(isTe
               >
                 <p>
                   Run <code class="font-semibold">{{ pendingAction(part)!.name }}</code> on
-                  <span class="font-medium">{{ pendingAction(part)!.tab }}</span>?
+                  <span class="font-medium">{{ pendingAction(part)!.tab }}</span><template v-if="pendingAction(part)!.frame">, in {{ pendingAction(part)!.frame }}</template>?
                 </p>
                 <p class="text-xs text-muted break-all">{{ pendingAction(part)!.url }}</p>
                 <p class="text-xs text-muted">The site's own code runs this action and it may change things there. It only runs if the tab is still on this page.</p>

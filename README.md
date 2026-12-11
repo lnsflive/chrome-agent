@@ -63,7 +63,8 @@ it can list those actions and run one, and every run waits for you to confirm it
   The model lists them with `page_tools` and runs one with `call_page_tool`. Each run shows a card
   with the action, the tab, its address and the exact arguments, and nothing happens until you choose **Run**.
   **Decline** tells the model not to retry. If the tab has moved to another page by then, the
-  action is refused. WebMCP is an origin trial: on other sites enable
+  action is refused. Actions from same-origin iframes are named by frame, and the card says which
+  iframe will run. WebMCP is an origin trial: on other sites enable
   `chrome://flags/#enable-webmcp-testing`, otherwise every page reports that it offers no actions.
 - **Model discovery.** Models come from each provider's `/models` endpoint, grouped by provider,
   with context size where the provider reports it. Embedding, audio and image models are filtered
@@ -166,7 +167,8 @@ through the UI, and for each model checks that it reads the current tab, reads a
 takes a screenshot, restores the active tab afterwards, shows attached tabs as chips, and remembers
 an attached tab in a follow-up. On a sample shop page with one WebMCP tool it checks that a page
 action waits for confirmation, runs after **Run**, does not run after **Decline**, is refused if
-the tab moved to another page before **Run**, and that a page without WebMCP reports no actions. The shop page uses Chrome's API when it is enabled and a
+the tab moved to another page before **Run**, runs an iframe's action in that iframe when the page
+offers one with the same name, refuses such a name when no frame is given, and that a page without WebMCP reports no actions. The shop page uses Chrome's API when it is enabled and a
 stand-in with the same shape otherwise. It also checks model discovery, that the key is stored but never
 displayed, and that chats are saved. Set `CA_CHROME` to choose the browser binary. Screenshots
 from the run are written to `.probe/`.

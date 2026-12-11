@@ -21,16 +21,21 @@ const pages = {
   '/recipe': '<title>Lemon Cake Recipe</title><main><h1>Lemon Cake</h1><p>Bake at 175 C for 38 minutes. Uses 3 lemons and 200 g sugar.</p></main>',
   // A page with one WebMCP tool. Uses Chrome's API when it is enabled, otherwise a stand-in
   // with the same shape (getTools / executeTool returning a JSON string).
-  '/shop': `<title>Fruit Shop</title><main><h1>Fruit Shop</h1><p id="cart">Cart: 0 items</p></main><script>
+  '/shop': `<title>Fruit Shop</title><main><h1>Fruit Shop</h1><p id="cart">Cart: 0 items</p>
+    <iframe name="gift" srcdoc="<p>Gift wrap</p>"></iframe></main><script>
+    const makeTool = (w, description) => ({
+      name: 'add_to_cart', description, inputSchema: { type: 'object', properties: { item: { type: 'string' }, qty: { type: 'number' } }, required: ['item'] },
+      execute: async ({ item, qty = 1 }) => { w.cart ??= []; for (let i = 0; i < qty; i++) w.cart.push(item); if (w === window) document.getElementById('cart').textContent = 'Cart: ' + cart.length + ' items'; return JSON.stringify({ count: w.cart.length }) }
+    })
     window.cart = []
-    const tool = {
-      name: 'add_to_cart', description: 'Add an item to the cart', inputSchema: { type: 'object', properties: { item: { type: 'string' }, qty: { type: 'number' } }, required: ['item'] },
-      execute: async ({ item, qty = 1 }) => { for (let i = 0; i < qty; i++) cart.push(item); document.getElementById('cart').textContent = 'Cart: ' + cart.length + ' items'; return JSON.stringify({ count: cart.length }) }
-    }
-    if (document.modelContext?.registerTool) document.modelContext.registerTool(tool)
-    else document.modelContext = {
-      getTools: async () => [{ name: tool.name, description: tool.description, inputSchema: JSON.stringify(tool.inputSchema) }],
-      executeTool: async (t, input) => tool.execute(input)
+    const gift = frames[0]
+    const tools = [[window, makeTool(window, 'Add an item to the cart')], [gift, makeTool(gift, 'Add an item to the gift-wrap cart')]]
+    if (document.modelContext?.registerTool) {
+      document.modelContext.registerTool(tools[0][1])
+      gift.document.modelContext.registerTool(tools[1][1])
+    } else document.modelContext = {
+      getTools: async () => tools.map(([source, t]) => ({ name: t.name, description: t.description, inputSchema: JSON.stringify(t.inputSchema), source })),
+      executeTool: async (t, input) => tools.find(([source]) => source === t.source)[1].execute(input)
     }
   </script>`,
   '/invoice': '<title>Invoice 7731</title><main><h1>Invoice 7731</h1><p>Total due: $4,210.55 by March 9.</p><div style="background:#c026d3;color:white;padding:40px;font-size:40px">PAID</div></main>'
@@ -170,13 +175,34 @@ try {
     answer = await reply.innerText()
     check('declined page action does not run', (await shop.evaluate(() => cart.length)) === 3 && /not run/.test(answer), answer.replace(/\s+/g, ' ').slice(0, 140))
 
+    // The same tool name in the page and in an iframe: the call names the frame, the card shows it,
+    // and a call without a frame is refused instead of guessing.
+    await prompt.fill('Add 1 kiwi to my gift cart')
+    await prompt.press('Enter')
+    await confirm.waitFor({ timeout: 30000 })
+    const giftCard = await confirm.innerText()
+    await confirm.getByRole('button', { name: 'Run' }).click()
+    reply = await waitForReply(panel, 4)
+    const giftCart = await shop.evaluate(() => [cart.length, frames[0].cart?.length ?? 0])
+    check('iframe action runs in its own frame', /iframe 0/.test(giftCard) && giftCart[0] === 3 && giftCart[1] === 1, `${giftCart} · ${giftCard.replace(/\s+/g, ' ').slice(0, 60)}`)
+
+    await prompt.fill('Add 1 fig to my cart, any frame')
+    await prompt.press('Enter')
+    await confirm.waitFor({ timeout: 30000 })
+    await confirm.getByRole('button', { name: 'Run' }).click()
+    reply = await waitForReply(panel, 6)
+    await reply.getByRole('button', { name: /page action/ }).last().click()
+    const ambiguous = (await reply.locator('pre').allInnerTexts()).join(' ')
+    const figCart = await shop.evaluate(() => [cart.length, frames[0].cart?.length ?? 0])
+    check('ambiguous tool name is refused', /More than one frame/.test(ambiguous) && figCart[0] === 3 && figCart[1] === 1, ambiguous.slice(0, 120))
+
     // The tab moves to another page while the card waits: Run must not act on the new page.
     await prompt.fill('Add 4 plums to my cart')
     await prompt.press('Enter')
     await confirm.waitFor({ timeout: 30000 })
     await shop.goto(`${origin}/shop?other`)
     await confirm.getByRole('button', { name: 'Run' }).click()
-    reply = await waitForReply(panel, 4)
+    reply = await waitForReply(panel, 8)
     answer = await reply.innerText()
     await reply.getByRole('button', { name: /page action/ }).last().click()
     const refused = await reply.locator('pre').allInnerTexts()
@@ -185,7 +211,7 @@ try {
     await recipe.bringToFront()
     await prompt.fill('What page actions does this page offer?')
     await prompt.press('Enter')
-    reply = await waitForReply(panel, 6)
+    reply = await waitForReply(panel, 10)
     answer = await reply.innerText()
     check('page without WebMCP reports no tools', /offers no WebMCP tools/.test(answer), answer.replace(/\s+/g, ' ').slice(0, 140))
   }
