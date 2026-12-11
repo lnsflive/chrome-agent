@@ -48,8 +48,9 @@ API, or a local server. Any endpoint that speaks the OpenAI Chat Completions API
 gateways that serve both Claude and GPT models, so you can switch models per message.
 
 The model sees your browser through tools. It can list every open tab, read a tab's text, and take
-a screenshot, and it decides when to use them. The current version only reads; it does not click
-or type in pages.
+a screenshot, and it decides when to use them. It does not click or type in pages. On sites that
+expose actions to agents through [WebMCP](https://developer.chrome.com/docs/ai/webmcp/imperative-api),
+it can list those actions and run one, and every run waits for you to confirm it in the panel.
 
 ## Features
 
@@ -58,6 +59,13 @@ or type in pages.
   the message and stay available to later turns, so follow-ups can refer back to them.
 - **Screenshots.** The model can capture a tab when layout or images matter. A background tab is
   brought forward for the capture and the original tab restored.
+- **Page actions (WebMCP).** Sites can register tools with `document.modelContext.registerTool()`.
+  The model lists them with `page_tools` and runs one with `call_page_tool`. Each run shows a card
+  with the action, the tab, its address and the exact arguments, and nothing happens until you choose **Run**.
+  **Decline** tells the model not to retry. If the tab has moved to another page by then, the
+  action is refused. Actions from same-origin iframes are named by frame, and the card says which
+  iframe will run. WebMCP is an origin trial: on other sites enable
+  `chrome://flags/#enable-webmcp-testing`, otherwise every page reports that it offers no actions.
 - **Model discovery.** Models come from each provider's `/models` endpoint, grouped by provider,
   with context size where the provider reports it. Embedding, audio and image models are filtered
   out. **Refresh** re-discovers them.
@@ -82,7 +90,14 @@ or type in pages.
 Everything runs in the side panel; there is no server. The background worker only opens the panel.
 Each message builds an AI SDK `ToolLoopAgent` for the chosen provider and model and runs it in the
 panel through `DirectChatTransport`. The agent loops through tool calls (`list_tabs`, `read_tab`,
-`screenshot_tab`) until the model answers, up to 25 steps.
+`screenshot_tab`, `page_tools`, `call_page_tool`) until the model answers, up to 25 steps.
+
+Page actions run in the page's main world through `chrome.scripting.executeScript`, since the
+tools are the page's own JavaScript: `page_tools` returns `document.modelContext.getTools()`, and
+`call_page_tool` finds the tool by name and calls `document.modelContext.executeTool(tool, input)`.
+`call_page_tool` is marked `user-approval` in the agent's `toolApproval`, so the AI SDK stops before
+running it and the panel shows a confirmation. Run or Decline answers the approval, and the chat
+continues the same reply (`sendAutomaticallyWhen`).
 
 Screenshot results are sent back as image parts inside the tool result
 (`supportsMultiPartToolContent`), so the model sees the picture instead of a base64 string. Tab
@@ -150,7 +165,11 @@ CA_BASE_URL=https://example.com/v1 CA_KEY=… CA_MODELS=model-a,model-b pnpm e2e
 `pnpm e2e` loads `dist/` into a throwaway Chromium profile, serves two sample pages, adds a provider
 through the UI, and for each model checks that it reads the current tab, reads an attached tab,
 takes a screenshot, restores the active tab afterwards, shows attached tabs as chips, and remembers
-an attached tab in a follow-up. It also checks model discovery, that the key is stored but never
+an attached tab in a follow-up. On a sample shop page with one WebMCP tool it checks that a page
+action waits for confirmation, runs after **Run**, does not run after **Decline**, is refused if
+the tab moved to another page before **Run**, runs an iframe's action in that iframe when the page
+offers one with the same name, refuses such a name when no frame is given, and that a page without WebMCP reports no actions. The shop page uses Chrome's API when it is enabled and a
+stand-in with the same shape otherwise. It also checks model discovery, that the key is stored but never
 displayed, and that chats are saved. Set `CA_CHROME` to choose the browser binary. Screenshots
 from the run are written to `.probe/`.
 
@@ -170,7 +189,9 @@ shortcut are Chrome's own.
   `chrome.storage.session` otherwise, which Chrome clears when it closes. Either way the key is
   plain text inside your Chrome profile, readable by anyone with access to your account on the
   machine. Removing a provider deletes its key.
-- The extension asks for access to all sites so it can read and capture any tab you ask about.
+- The extension asks for access to all sites so it can read and capture any tab you ask about,
+  and run a site's WebMCP actions after you confirm each one. A page action is the site's own code
+  and can change things on that site (add to a cart, save a record) as your signed-in user.
 
 ## License
 
