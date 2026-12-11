@@ -5,6 +5,7 @@ import { isChatModel, normalizeBaseUrl } from '../src/lib/settings.ts'
 import { withTabNotes } from '../src/lib/agent.ts'
 import { titleFrom } from '../src/lib/history.ts'
 import { canRead } from '../src/lib/tabs.ts'
+import { slug, toolKey } from '../src/lib/mcp.ts'
 
 test('gateway modes decide chat models', () => {
   assert.equal(isChatModel({ id: 'claude-sonnet-5.5', mode: 'chat' }), true)
@@ -49,4 +50,10 @@ test('restricted pages are not readable', () => {
   for (const url of ['chrome://settings', 'chrome-extension://abc/x.html', 'https://chromewebstore.google.com/detail/x', 'about:blank', ''])
     assert.equal(canRead(url), false, url)
   assert.equal(canRead('https://example.com'), true)
+})
+
+test('MCP tool names are prefixed by server and stay valid', () => {
+  assert.equal(slug('Webbot (prod)'), 'webbot_prod')
+  assert.equal(toolKey('rk-mcp-server', 'jira.search'), 'rk_mcp_server__jira_search')
+  assert.match(toolKey('x'.repeat(40), 'y'.repeat(80)), /^[a-zA-Z0-9_-]{1,64}$/)
 })

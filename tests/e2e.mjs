@@ -3,6 +3,7 @@
 // Against a real provider: CA_BASE_URL=https://…/v1 CA_KEY=… CA_MODELS=model-a,model-b node tests/e2e.mjs
 import { chromium } from 'playwright-core'
 import { startMockProvider } from './mock-provider.mjs'
+import { startMockMcp, TOKEN as MCP_TOKEN } from './mock-mcp.mjs'
 import { createServer } from 'node:http'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -50,6 +51,7 @@ const ctx = await chromium.launchPersistentContext(profile, {
   args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`, '--headless=new']
 })
 const results = []
+const mcp = await startMockMcp()
 // Waits for the chat to go busy and back to ready (or error), then returns the last message.
 async function waitForReply(panel, sentCount) {
   await panel.waitForFunction(n => document.querySelectorAll('article').length > n, sentCount, { timeout: 30000 })
@@ -78,7 +80,7 @@ try {
   await panel.screenshot({ path: `${out}/01-settings-empty.png` })
   check('first run shows settings', true)
 
-  await panel.getByRole('button', { name: 'Add' }).click()
+  await panel.getByRole('button', { name: 'Add', exact: true }).click()
   await panel.getByRole('menuitem', { name: 'Custom / gateway' }).click()
   await panel.getByPlaceholder('My gateway').fill('Test gateway')
   await panel.getByPlaceholder('https://api.openai.com/v1').fill(baseUrl)
@@ -93,6 +95,17 @@ try {
   })
   check('key in chrome.storage.local, models cached', stored.hasKey === 1 && stored.providers === 1 && stored.modelCaches === 1, JSON.stringify(stored))
   await panel.screenshot({ path: `${out}/03-settings-saved.png` })
+
+  // An MCP server, added through Settings like a provider.
+  await panel.getByRole('button', { name: 'Add server' }).click()
+  await panel.getByPlaceholder('My server').fill('Demo work')
+  await panel.getByPlaceholder('https://example.com/mcp').fill(mcp.url)
+  await panel.getByPlaceholder('Optional').fill(MCP_TOKEN)
+  await panel.getByRole('button', { name: 'Save' }).click()
+  await panel.getByText('MCP servers').waitFor()
+  await panel.getByText('Demo work').waitFor()
+  check('MCP server saved, token not displayed', (await panel.locator(`text=${MCP_TOKEN}`).count()) === 0)
+  await panel.screenshot({ path: `${out}/03b-mcp-server.png` })
 
   await panel.getByRole('button', { name: 'Back' }).click()
   await panel.getByText('What can I help with?').waitFor()
@@ -175,6 +188,23 @@ try {
     answer = await reply.innerText()
     check('declined page action does not run', (await shop.evaluate(() => cart.length)) === 3 && /not run/.test(answer), answer.replace(/\s+/g, ' ').slice(0, 140))
 
+    // MCP tools: a read-only tool runs directly, one that changes things waits for Run.
+    await prompt.fill('What is in my work queue?')
+    await prompt.press('Enter')
+    reply = await waitForReply(panel, 4)
+    answer = await reply.innerText()
+    check('read-only MCP tool runs without asking', /Review PR 12/.test(answer) && mcp.state.calls.length === 1 && (await confirm.count()) === 0, answer.replace(/\s+/g, ' ').slice(0, 140))
+    await prompt.fill('Add work: write release notes')
+    await prompt.press('Enter')
+    await confirm.waitFor({ timeout: 30000 })
+    const mcpCard = await confirm.innerText()
+    const before = mcp.state.calls.length
+    await panel.screenshot({ path: `${out}/10-mcp-confirm.png` })
+    await confirm.getByRole('button', { name: 'Run' }).click()
+    reply = await waitForReply(panel, 6)
+    answer = await reply.innerText()
+    check('MCP tool that changes things waits for Run', /Demo work/.test(mcpCard) && /write release notes/.test(mcpCard) && before === 1 && mcp.state.calls.length === 2 && /release notes/.test(answer), mcpCard.replace(/\s+/g, ' ').slice(0, 120))
+
     // The same tool name in the page and in an iframe: the call names the frame, the card shows it,
     // and a call without a frame is refused instead of guessing.
     await prompt.fill('Add 1 kiwi to my gift cart')
@@ -182,7 +212,7 @@ try {
     await confirm.waitFor({ timeout: 30000 })
     const giftCard = await confirm.innerText()
     await confirm.getByRole('button', { name: 'Run' }).click()
-    reply = await waitForReply(panel, 4)
+    reply = await waitForReply(panel, 8)
     const giftCart = await shop.evaluate(() => [cart.length, frames[0].cart?.length ?? 0])
     check('iframe action runs in its own frame', /iframe 0/.test(giftCard) && giftCart[0] === 3 && giftCart[1] === 1, `${giftCart} · ${giftCard.replace(/\s+/g, ' ').slice(0, 60)}`)
 
@@ -190,7 +220,7 @@ try {
     await prompt.press('Enter')
     await confirm.waitFor({ timeout: 30000 })
     await confirm.getByRole('button', { name: 'Run' }).click()
-    reply = await waitForReply(panel, 6)
+    reply = await waitForReply(panel, 10)
     await reply.getByRole('button', { name: /page action/ }).last().click()
     const ambiguous = (await reply.locator('pre').allInnerTexts()).join(' ')
     const figCart = await shop.evaluate(() => [cart.length, frames[0].cart?.length ?? 0])
@@ -202,7 +232,7 @@ try {
     await confirm.waitFor({ timeout: 30000 })
     await shop.goto(`${origin}/shop?other`)
     await confirm.getByRole('button', { name: 'Run' }).click()
-    reply = await waitForReply(panel, 8)
+    reply = await waitForReply(panel, 12)
     answer = await reply.innerText()
     await reply.getByRole('button', { name: /page action/ }).last().click()
     const refused = await reply.locator('pre').allInnerTexts()
@@ -211,7 +241,7 @@ try {
     await recipe.bringToFront()
     await prompt.fill('What page actions does this page offer?')
     await prompt.press('Enter')
-    reply = await waitForReply(panel, 10)
+    reply = await waitForReply(panel, 14)
     answer = await reply.innerText()
     check('page without WebMCP reports no tools', /offers no WebMCP tools/.test(answer), answer.replace(/\s+/g, ' ').slice(0, 140))
   }
@@ -225,7 +255,7 @@ try {
   check('run completed', false, e.message.split('\n')[0])
   await ctx.pages().at(-1)?.screenshot({ path: `${out}/error.png` }).catch(() => {})
 } finally {
-  await ctx.close(); server.close(); mock?.server.close(); rmSync(profile, { recursive: true, force: true })
+  await ctx.close(); server.close(); mock?.server.close(); mcp.server.close(); rmSync(profile, { recursive: true, force: true })
   writeFileSync(`${out}/results.json`, JSON.stringify(results, null, 2))
   process.exitCode = results.every(r => r.ok) ? 0 : 1
 }

@@ -51,6 +51,7 @@ The model sees your browser through tools. It can list every open tab, read a ta
 a screenshot, and it decides when to use them. It does not click or type in pages. On sites that
 expose actions to agents through [WebMCP](https://developer.chrome.com/docs/ai/webmcp/imperative-api),
 it can list those actions and run one, and every run waits for you to confirm it in the panel.
+It can also use tools from remote MCP servers you connect, from any tab.
 
 ## Features
 
@@ -66,6 +67,12 @@ it can list those actions and run one, and every run waits for you to confirm it
   action is refused. Actions from same-origin iframes are named by frame, and the card says which
   iframe will run. WebMCP is an origin trial: on other sites enable
   `chrome://flags/#enable-webmcp-testing`, otherwise every page reports that it offers no actions.
+- **MCP servers.** Settings › **MCP servers** takes a Streamable HTTP URL and an optional bearer
+  token per server. Their tools are offered to the model on every message, named
+  `<server>__<tool>`. A tool runs straight away only when the server marks it `readOnlyHint`;
+  every other tool shows the same **Run** / **Decline** card, with the server, tool and arguments.
+  A server that cannot be reached is skipped and the model is told. Each server has an on/off
+  switch.
 - **Model discovery.** Models come from each provider's `/models` endpoint, grouped by provider,
   with context size where the provider reports it. Embedding, audio and image models are filtered
   out. **Refresh** re-discovers them.
@@ -82,7 +89,7 @@ it can list those actions and run one, and every run waits for you to confirm it
 | Extension | Chrome Manifest V3: side panel, `tabs`, `scripting`, `storage` |
 | Application | Vue 3, TypeScript, Vite |
 | Interface | Nuxt UI 4 chat components, Tailwind CSS 4, comark for streaming Markdown |
-| Model access | AI SDK 7 (`ToolLoopAgent`, `DirectChatTransport`) with the OpenAI-compatible provider |
+| Model access | AI SDK 7 (`ToolLoopAgent`, `DirectChatTransport`) with the OpenAI-compatible provider; `@ai-sdk/mcp` for MCP servers |
 | Verification | Node test runner, Playwright driving Chromium with the extension loaded |
 
 ## Process
@@ -90,7 +97,13 @@ it can list those actions and run one, and every run waits for you to confirm it
 Everything runs in the side panel; there is no server. The background worker only opens the panel.
 Each message builds an AI SDK `ToolLoopAgent` for the chosen provider and model and runs it in the
 panel through `DirectChatTransport`. The agent loops through tool calls (`list_tabs`, `read_tab`,
-`screenshot_tab`, `page_tools`, `call_page_tool`) until the model answers, up to 25 steps.
+`screenshot_tab`, `page_tools`, `call_page_tool`, and any MCP server tools) until the model
+answers, up to 25 steps.
+
+MCP servers use `@ai-sdk/mcp` over Streamable HTTP. A client per server is kept for the life of
+the panel and reconnected when its URL or token changes or a call fails. The server's tool list is
+read on every send, so new tools appear without reloading. Tools without `readOnlyHint: true` are
+added to the agent's `toolApproval` as `user-approval`.
 
 Page actions run in the page's main world through `chrome.scripting.executeScript`, since the
 tools are the page's own JavaScript: `page_tools` returns `document.modelContext.getTools()`, and
@@ -165,12 +178,16 @@ CA_BASE_URL=https://example.com/v1 CA_KEY=… CA_MODELS=model-a,model-b pnpm e2e
 `pnpm e2e` loads `dist/` into a throwaway Chromium profile, serves two sample pages, adds a provider
 through the UI, and for each model checks that it reads the current tab, reads an attached tab,
 takes a screenshot, restores the active tab afterwards, shows attached tabs as chips, and remembers
-an attached tab in a follow-up. On a sample shop page with one WebMCP tool it checks that a page
+an attached tab in a follow-up. On a sample shop page with WebMCP tools it checks that a page
 action waits for confirmation, runs after **Run**, does not run after **Decline**, is refused if
 the tab moved to another page before **Run**, runs an iframe's action in that iframe when the page
-offers one with the same name, refuses such a name when no frame is given, and that a page without WebMCP reports no actions. The shop page uses Chrome's API when it is enabled and a
-stand-in with the same shape otherwise. It also checks model discovery, that the key is stored but never
-displayed, and that chats are saved. Set `CA_CHROME` to choose the browser binary. Screenshots
+offers one with the same name, refuses such a name when no frame is given, and that a page without
+WebMCP reports no actions. The shop page uses Chrome's API when it is enabled and a stand-in with
+the same shape otherwise. With the test MCP server in `tests/mock-mcp.mjs` it checks that a server
+is added through Settings without showing its token, that a read-only tool runs without asking,
+and that a tool that changes things waits for **Run**. It also checks model discovery, that the
+key is stored but never displayed, and that chats are saved. Set `CA_CHROME` to choose the browser
+binary. Screenshots
 from the run are written to `.probe/`.
 
 With the test server, the screenshot check confirms the tool ran. With a real vision model it also
@@ -185,6 +202,9 @@ shortcut are Chrome's own.
 - Requests go directly from the panel to the provider you configure. Nothing else is contacted.
 - Providers, the chosen model and chats are stored in `chrome.storage.local`. Screenshots are not
   saved with chats.
+- MCP server tokens are stored the same way as API keys, and are sent only to their server.
+  Tool descriptions and results come from that server; the model is told to treat page and tool
+  output as data.
 - API keys are stored in `chrome.storage.local` when **Remember key on this device** is on, and in
   `chrome.storage.session` otherwise, which Chrome clears when it closes. Either way the key is
   plain text inside your Chrome profile, readable by anyone with access to your account on the

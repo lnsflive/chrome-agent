@@ -30,6 +30,16 @@ function plan(body) {
   const lastAttached = attached.filter(a => a.id !== activeId).at(-1)
   const tabId = /attached|invoice|that/i.test(question) && lastAttached ? lastAttached.id : activeId
 
+  // MCP server tools: found by suffix in the tools the extension sent.
+  const mcpTool = suffix => (body.tools ?? []).map(t => t.function?.name).find(n => n?.endsWith(`__${suffix}`))
+  if (/work queue|add work/i.test(question)) {
+    const name = /add work/i.test(question) ? mcpTool('add_work') : mcpTool('queue')
+    if (!name) return { answer: 'No MCP work tools are connected.' }
+    if (!called.includes(name)) return { tool: name, args: /add work/i.test(question) ? { title: question.split(':').pop().trim() } : {} }
+    const out = results.at(-1) ? text(results.at(-1).content) : ''
+    const queue = out.match(/\{"queue":\[[^\]]*\]\}/)?.[0]
+    return { answer: queue ? `Queue: ${JSON.parse(queue).queue.join('; ')}` : 'The tool was not run.' }
+  }
   // Page actions (WebMCP): list the page's tools, then run the first one with the item asked for.
   if (/cart|page actions/i.test(question)) {
     if (!called.includes('page_tools')) return { tool: 'page_tools', args: { tabId: activeId } }

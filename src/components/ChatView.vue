@@ -4,6 +4,7 @@ import { Chat } from '@ai-sdk/vue'
 import { getToolName, isReasoningUIPart, isTextUIPart, isToolUIPart, lastAssistantMessageIsCompleteWithApprovalResponses, type UIMessage } from 'ai'
 import { isPartStreaming, isToolStreaming } from '@nuxt/ui/utils/ai'
 import { createTransport } from '../lib/agent'
+import { mcpTools } from '../lib/mcp'
 import { keys, settings } from '../lib/settings'
 import { activeTab, canRead, type TabInfo } from '../lib/tabs'
 import { saveChat } from '../lib/history'
@@ -33,13 +34,15 @@ function makeChat() {
     messages: props.initialMessages,
     // A fresh transport per send, so a model or provider switch applies to the next message.
     transport: {
-      sendMessages: opts => createTransport(() => ({
+      sendMessages: async opts => (await createTransport(() => ({
         provider: provider.value!,
         apiKey: keys.value[provider.value!.id] ?? '',
         model: settings.value.model!,
         systemPrompt: settings.value.systemPrompt,
-        attachedTabs: () => sending
-      })).sendMessages(opts as never),
+        attachedTabs: () => sending,
+        mcpServers: settings.value.mcpServers ?? [],
+        tokens: keys.value
+      }))).sendMessages(opts as never),
       reconnectToStream: async () => null
     },
     // After the user answers a page-action confirmation, continue the same reply.
@@ -103,6 +106,11 @@ type ToolPart = Parameters<typeof getToolName>[0]
 
 function toolLabel(part: ToolPart) {
   const name = getToolName(part)
+  const mcp = mcpTools.get(name)
+  if (mcp) {
+    const label = part.state === 'approval-requested' ? `Asks to use ${mcp.server}` : part.state === 'output-denied' ? `Declined ${mcp.server}` : mcp.server
+    return { label, icon: part.state === 'output-denied' ? 'i-lucide-ban' : 'i-lucide-plug', suffix: mcp.title ?? mcp.name }
+  }
   let [label, icon] = TOOL_LABELS[name] ?? [name, 'i-lucide-wrench']
   const output = 'output' in part ? part.output as { title?: string } | undefined : undefined
   const input = 'input' in part ? part.input as { tabId?: number, name?: string } | undefined : undefined
@@ -115,10 +123,23 @@ function toolLabel(part: ToolPart) {
   return { label, icon, suffix }
 }
 
-// Page actions change things on a site, so each one waits for the user here.
+// Page actions and MCP tools that change things wait for the user here.
 const tabTitles = ref<Record<number, string>>({})
 function pendingAction(part: ToolPart) {
-  if (getToolName(part) !== 'call_page_tool' || part.state !== 'approval-requested') return null
+  if (part.state !== 'approval-requested') return null
+  const name = getToolName(part)
+  const mcp = mcpTools.get(name)
+  if (name !== 'call_page_tool') {
+    return {
+      id: part.approval.id,
+      name: mcp?.title ?? mcp?.name ?? name,
+      tab: mcp?.server ?? 'an MCP server',
+      url: '',
+      frame: '',
+      note: 'This tool may change things on that server.',
+      args: JSON.stringify(part.input ?? {}, null, 2)
+    }
+  }
   const input = (part.input ?? {}) as { tabId?: number, url?: string, name?: string, frame?: string, input?: unknown }
   const tabId = input.tabId
   if (tabId !== undefined && !(tabId in tabTitles.value)) {
@@ -131,6 +152,7 @@ function pendingAction(part: ToolPart) {
     tab: tabId !== undefined ? tabTitles.value[tabId] : 'unknown tab',
     url: input.url ?? '',
     frame: input.frame && input.frame !== 'top' ? `iframe ${input.frame}` : '',
+    note: 'The site\'s own code runs this action and it may change things there. It only runs if the tab is still on this page.',
     args: JSON.stringify(input.input ?? {}, null, 2)
   }
 }
@@ -210,11 +232,11 @@ const copy = (m: UIMessage) => navigator.clipboard.writeText(m.parts.filter(isTe
                 data-page-action-confirm
               >
                 <p>
-                  Run <code class="font-semibold">{{ pendingAction(part)!.name }}</code> on
+                  Run <code class="font-semibold">{{ pendingAction(part)!.name }}</code> {{ pendingAction(part)!.url ? 'on' : 'from' }}
                   <span class="font-medium">{{ pendingAction(part)!.tab }}</span><template v-if="pendingAction(part)!.frame">, in {{ pendingAction(part)!.frame }}</template>?
                 </p>
-                <p class="text-xs text-muted break-all">{{ pendingAction(part)!.url }}</p>
-                <p class="text-xs text-muted">The site's own code runs this action and it may change things there. It only runs if the tab is still on this page.</p>
+                <p v-if="pendingAction(part)!.url" class="text-xs text-muted break-all">{{ pendingAction(part)!.url }}</p>
+                <p class="text-xs text-muted">{{ pendingAction(part)!.note }}</p>
                 <pre class="text-xs bg-elevated rounded p-2 overflow-x-auto max-h-48">{{ pendingAction(part)!.args }}</pre>
                 <div class="flex gap-2">
                   <UButton size="sm" label="Run" icon="i-lucide-play" @click="answer(pendingAction(part)!.id, true)" />

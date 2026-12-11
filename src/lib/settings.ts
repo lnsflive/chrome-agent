@@ -1,5 +1,7 @@
 import { ref, toRaw } from 'vue'
+import { forget, type McpServer } from './mcp.ts'
 
+// Keys and MCP tokens share one store, by id (provider and server ids are distinct UUIDs).
 // Providers are any OpenAI-compatible endpoint: a LiteLLM-style gateway, api.openai.com, etc.
 // Like magnet-to-qbit, a remembered key lives in chrome.storage.local (this Chrome profile);
 // an unremembered one lives in chrome.storage.session and is gone when Chrome closes.
@@ -15,9 +17,10 @@ export interface Settings {
   providerId: string | null
   model: string | null
   systemPrompt: string
+  mcpServers: McpServer[]
 }
 
-const DEFAULTS: Settings = { providers: [], providerId: null, model: null, systemPrompt: '' }
+const DEFAULTS: Settings = { providers: [], providerId: null, model: null, systemPrompt: '', mcpServers: [] }
 
 export const settings = ref<Settings>({ ...DEFAULTS })
 export const keys = ref<Record<string, string>>({})
@@ -35,7 +38,7 @@ export async function saveSettings() {
   await chrome.storage.local.set({ settings: structuredClone(toRaw(settings.value)) })
 }
 
-export async function saveKey(provider: Provider, key: string) {
+export async function saveKey(provider: { id: string, remember: boolean }, key: string) {
   keys.value = { ...keys.value, [provider.id]: key }
   const local: Record<string, string> = ((await chrome.storage.local.get('keys')).keys ?? {}) as Record<string, string>
   const session: Record<string, string> = ((await chrome.storage.session.get('keys')).keys ?? {}) as Record<string, string>
@@ -46,15 +49,25 @@ export async function saveKey(provider: Provider, key: string) {
   await chrome.storage.session.set({ keys: session })
 }
 
+export async function removeMcpServer(id: string) {
+  settings.value.mcpServers = settings.value.mcpServers.filter(s => s.id !== id)
+  forget(id)
+  await dropKey(id)
+}
+
 export async function removeProvider(id: string) {
   settings.value.providers = settings.value.providers.filter(p => p.id !== id)
   if (settings.value.providerId === id) {
     settings.value.providerId = settings.value.providers[0]?.id ?? null
     settings.value.model = null
   }
+  await chrome.storage.local.remove(`models:${id}`)
+  await dropKey(id)
+}
+
+async function dropKey(id: string) {
   const { [id]: _, ...rest } = keys.value
   keys.value = rest
-  await chrome.storage.local.remove(`models:${id}`)
   for (const area of [chrome.storage.local, chrome.storage.session]) {
     const stored: Record<string, string> = ((await area.get('keys')).keys ?? {}) as Record<string, string>
     delete stored[id]
