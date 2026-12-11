@@ -19,6 +19,20 @@ if (!models.length) throw new Error('Set CA_MODELS when CA_BASE_URL is set')
 // Two local pages with known content so answers can be checked exactly.
 const pages = {
   '/recipe': '<title>Lemon Cake Recipe</title><main><h1>Lemon Cake</h1><p>Bake at 175 C for 38 minutes. Uses 3 lemons and 200 g sugar.</p></main>',
+  // A page with one WebMCP tool. Uses Chrome's API when it is enabled, otherwise a stand-in
+  // with the same shape (getTools / executeTool returning a JSON string).
+  '/shop': `<title>Fruit Shop</title><main><h1>Fruit Shop</h1><p id="cart">Cart: 0 items</p></main><script>
+    window.cart = []
+    const tool = {
+      name: 'add_to_cart', description: 'Add an item to the cart', inputSchema: { type: 'object', properties: { item: { type: 'string' }, qty: { type: 'number' } }, required: ['item'] },
+      execute: async ({ item, qty = 1 }) => { for (let i = 0; i < qty; i++) cart.push(item); document.getElementById('cart').textContent = 'Cart: ' + cart.length + ' items'; return JSON.stringify({ count: cart.length }) }
+    }
+    if (document.modelContext?.registerTool) document.modelContext.registerTool(tool)
+    else document.modelContext = {
+      getTools: async () => [{ name: tool.name, description: tool.description, inputSchema: JSON.stringify(tool.inputSchema) }],
+      executeTool: async (t, input) => tool.execute(input)
+    }
+  </script>`,
   '/invoice': '<title>Invoice 7731</title><main><h1>Invoice 7731</h1><p>Total due: $4,210.55 by March 9.</p><div style="background:#c026d3;color:white;padding:40px;font-size:40px">PAID</div></main>'
 }
 const server = createServer((req, res) => { res.setHeader('content-type', 'text/html'); res.end(pages[req.url] ?? 'not found') })
@@ -129,8 +143,43 @@ try {
     check(`[${model}] follow-up remembers attached tab`, /march\s*9|9\s*march|3\/9/i.test(answer), answer.replace(/\s+/g, ' ').slice(0, 140))
   }
 
+  // Page actions (WebMCP): each call waits for Run or Decline in the panel.
+  {
+    await panel.getByRole('button', { name: 'New chat' }).click()
+    const shop = await ctx.newPage(); await shop.goto(`${origin}/shop`)
+    await shop.bringToFront()
+    const prompt = panel.getByPlaceholder(/Ask about this tab/)
+    await prompt.fill('Add 3 lemons to my cart')
+    await prompt.press('Enter')
+    const confirm = panel.locator('[data-page-action-confirm]')
+    await confirm.waitFor({ timeout: 30000 })
+    const card = await confirm.innerText()
+    check('page action waits for confirmation', /add_to_cart/.test(card) && /Fruit Shop/.test(card) && /lemons/.test(card) && (await shop.evaluate(() => cart.length)) === 0, card.replace(/\s+/g, ' ').slice(0, 140))
+    await panel.screenshot({ path: `${out}/08-page-action-confirm.png` })
+    await confirm.getByRole('button', { name: 'Run' }).click()
+    let reply = await waitForReply(panel, 0)
+    let answer = await reply.innerText()
+    check('confirmed page action runs', (await shop.evaluate(() => cart.length)) === 3 && /3 items/.test(answer), answer.replace(/\s+/g, ' ').slice(0, 140))
+    await panel.screenshot({ path: `${out}/09-page-action-done.png` })
+
+    await prompt.fill('Add 2 pears to my cart')
+    await prompt.press('Enter')
+    await confirm.waitFor({ timeout: 30000 })
+    await confirm.getByRole('button', { name: 'Decline' }).click()
+    reply = await waitForReply(panel, 2)
+    answer = await reply.innerText()
+    check('declined page action does not run', (await shop.evaluate(() => cart.length)) === 3 && /not run/.test(answer), answer.replace(/\s+/g, ' ').slice(0, 140))
+
+    await recipe.bringToFront()
+    await prompt.fill('What page actions does this page offer?')
+    await prompt.press('Enter')
+    reply = await waitForReply(panel, 4)
+    answer = await reply.innerText()
+    check('page without WebMCP reports no tools', /offers no WebMCP tools/.test(answer), answer.replace(/\s+/g, ' ').slice(0, 140))
+  }
+
   const chats = await sw.evaluate(async () => (await chrome.storage.local.get('chats')).chats?.length ?? 0)
-  check('chats saved to history', chats === models.length, `${chats} saved`)
+  check('chats saved to history', chats === models.length + 1, `${chats} saved`)
   await panel.getByRole('button', { name: 'Chat history' }).click()
   await panel.waitForTimeout(500)
   await panel.screenshot({ path: `${out}/07-history.png` })

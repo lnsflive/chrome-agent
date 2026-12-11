@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { Chat } from '@ai-sdk/vue'
-import { getToolName, isReasoningUIPart, isTextUIPart, isToolUIPart, type UIMessage } from 'ai'
+import { getToolName, isReasoningUIPart, isTextUIPart, isToolUIPart, lastAssistantMessageIsCompleteWithApprovalResponses, type UIMessage } from 'ai'
 import { isPartStreaming, isToolStreaming } from '@nuxt/ui/utils/ai'
 import { createTransport } from '../lib/agent'
 import { keys, settings } from '../lib/settings'
@@ -42,6 +42,8 @@ function makeChat() {
       })).sendMessages(opts as never),
       reconnectToStream: async () => null
     },
+    // After the user answers a page-action confirmation, continue the same reply.
+    sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
     onFinish: async () => {
       await saveChat(props.chatId, chat.value!.messages, settings.value.model ?? undefined)
       emit('saved')
@@ -92,17 +94,46 @@ const SUGGESTIONS = [
 const TOOL_LABELS: Record<string, [string, string]> = {
   list_tabs: ['Listed open tabs', 'i-lucide-layers'],
   read_tab: ['Read page', 'i-lucide-file-text'],
-  screenshot_tab: ['Took screenshot', 'i-lucide-camera']
+  screenshot_tab: ['Took screenshot', 'i-lucide-camera'],
+  page_tools: ['Checked page actions', 'i-lucide-list-checks'],
+  call_page_tool: ['Ran page action', 'i-lucide-zap']
 }
 
-function toolLabel(part: Parameters<typeof getToolName>[0]) {
+type ToolPart = Parameters<typeof getToolName>[0]
+
+function toolLabel(part: ToolPart) {
   const name = getToolName(part)
-  const [label, icon] = TOOL_LABELS[name] ?? [name, 'i-lucide-wrench']
+  let [label, icon] = TOOL_LABELS[name] ?? [name, 'i-lucide-wrench']
   const output = 'output' in part ? part.output as { title?: string } | undefined : undefined
-  const input = 'input' in part ? part.input as { tabId?: number } | undefined : undefined
+  const input = 'input' in part ? part.input as { tabId?: number, name?: string } | undefined : undefined
+  if (name === 'call_page_tool') {
+    if (part.state === 'approval-requested') label = 'Asks to run page action'
+    if (part.state === 'output-denied') [label, icon] = ['Declined page action', 'i-lucide-ban']
+    return { label, icon, suffix: input?.name }
+  }
   const suffix = output?.title ?? (input?.tabId ? `tab ${input.tabId}` : undefined)
   return { label, icon, suffix }
 }
+
+// Page actions change things on a site, so each one waits for the user here.
+const tabTitles = ref<Record<number, string>>({})
+function pendingAction(part: ToolPart) {
+  if (getToolName(part) !== 'call_page_tool' || part.state !== 'approval-requested') return null
+  const input = (part.input ?? {}) as { tabId?: number, name?: string, input?: unknown }
+  const tabId = input.tabId
+  if (tabId !== undefined && !(tabId in tabTitles.value)) {
+    tabTitles.value[tabId] = `tab ${tabId}`
+    chrome.tabs.get(tabId).then(t => { tabTitles.value[tabId] = t.title || t.url || `tab ${tabId}` }).catch(() => {})
+  }
+  return {
+    id: part.approval.id,
+    name: input.name ?? '?',
+    tab: tabId !== undefined ? tabTitles.value[tabId] : 'unknown tab',
+    args: JSON.stringify(input.input ?? {}, null, 2)
+  }
+}
+const answer = (id: string, approved: boolean) =>
+  chat.value!.addToolApprovalResponse({ id, approved, reason: approved ? undefined : 'The user declined this action.' })
 
 const copy = (m: UIMessage) => navigator.clipboard.writeText(m.parts.filter(isTextUIPart).map(p => p.text).join('\n\n'))
 </script>
@@ -112,7 +143,7 @@ const copy = (m: UIMessage) => navigator.clipboard.writeText(m.parts.filter(isTe
     <div v-if="!messages.length" class="flex-1 flex flex-col justify-center gap-4 px-4">
       <div class="space-y-1">
         <h2 class="text-lg font-semibold">What can I help with?</h2>
-        <p class="text-sm text-muted">I can read your current tab, any open tab, and take screenshots.</p>
+        <p class="text-sm text-muted">I can read your current tab, any open tab, take screenshots, and run actions a site offers once you confirm them.</p>
       </div>
       <div class="flex flex-col gap-2">
         <UButton
@@ -161,16 +192,33 @@ const copy = (m: UIMessage) => navigator.clipboard.writeText(m.parts.filter(isTe
             <UChatReasoning v-if="isReasoningUIPart(part)" :text="part.text" :streaming="isPartStreaming(part)">
               <ChatMarkdown :value="part.text" :streaming="isPartStreaming(part)" />
             </UChatReasoning>
-            <UChatTool
-              v-else-if="isToolUIPart(part)"
-              :text="toolLabel(part).label"
-              :suffix="toolLabel(part).suffix"
-              :icon="toolLabel(part).icon"
-              :streaming="isToolStreaming(part)"
-              :error="part.state === 'output-error'"
-            >
-              <pre v-if="part.state === 'output-error'" class="text-xs text-error whitespace-pre-wrap">{{ part.errorText }}</pre>
-            </UChatTool>
+            <template v-else-if="isToolUIPart(part)">
+              <UChatTool
+                :text="toolLabel(part).label"
+                :suffix="toolLabel(part).suffix"
+                :icon="toolLabel(part).icon"
+                :streaming="isToolStreaming(part)"
+                :error="part.state === 'output-error'"
+              >
+                <pre v-if="part.state === 'output-error'" class="text-xs text-error whitespace-pre-wrap">{{ part.errorText }}</pre>
+              </UChatTool>
+              <div
+                v-if="pendingAction(part)"
+                class="rounded-md border border-warning/40 bg-warning/5 p-3 space-y-2 text-sm"
+                data-page-action-confirm
+              >
+                <p>
+                  Run <code class="font-semibold">{{ pendingAction(part)!.name }}</code> on
+                  <span class="font-medium">{{ pendingAction(part)!.tab }}</span>?
+                </p>
+                <p class="text-xs text-muted">The site's own code runs this action and it may change things there.</p>
+                <pre class="text-xs bg-elevated rounded p-2 overflow-x-auto max-h-48">{{ pendingAction(part)!.args }}</pre>
+                <div class="flex gap-2">
+                  <UButton size="sm" label="Run" icon="i-lucide-play" @click="answer(pendingAction(part)!.id, true)" />
+                  <UButton size="sm" label="Decline" color="neutral" variant="outline" @click="answer(pendingAction(part)!.id, false)" />
+                </div>
+              </div>
+            </template>
             <ChatMarkdown v-else-if="isTextUIPart(part)" :value="part.text" :streaming="isPartStreaming(part)" class="text-sm" />
           </template>
         </div>

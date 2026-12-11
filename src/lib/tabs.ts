@@ -1,4 +1,4 @@
-// Browser access for the model. Read-only in this version: list, read and screenshot tabs.
+// Browser access for the model: list, read and screenshot tabs. Page actions are in webmcp.ts.
 
 export interface TabInfo {
   id: number
