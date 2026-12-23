@@ -28,7 +28,7 @@
 <table>
   <tr>
     <td><a href="docs/screenshots/current-tab.png"><img src="docs/readme/screenshots/current-tab.png" width="160" alt="Chrome Agent summarizing the itinerary in the current tab after reading the page"></a></td>
-    <td><a href="docs/screenshots/attach-tab.png"><img src="docs/readme/screenshots/attach-tab.png" width="160" alt="A second open tab attached to the prompt as a chip next to the current tab"></a></td>
+    <td><a href="docs/screenshots/attach-tab.png"><img src="docs/readme/screenshots/attach-tab.png" width="160" alt="A second open tab attached to the prompt as a chip"></a></td>
     <td><a href="docs/screenshots/answer.png"><img src="docs/readme/screenshots/answer.png" width="160" alt="An answer about the attached release notes after reading the page and taking a screenshot"></a></td>
     <td><a href="docs/screenshots/models.png"><img src="docs/readme/screenshots/models.png" width="160" alt="Model picker listing models discovered from the provider"></a></td>
     <td><a href="docs/screenshots/settings.png"><img src="docs/readme/screenshots/settings.png" width="160" alt="Adding a provider with a base URL and a masked API key"></a></td>
@@ -55,7 +55,7 @@ It can also use the tools of MCP servers you add, such as your own services.
 
 ## Features
 
-- **Current tab context.** The prompt shows the tab you are on. Ask about it and the model reads it.
+- **Every tab.** The model knows which tab you are on and can read any open tab, so "this page" just works.
 - **Attach any tab.** **@** opens a searchable list of open tabs. Attached tabs show as chips on
   the message and stay available to later turns, so follow-ups can refer back to them.
 - **Screenshots.** The model can capture a tab when layout or images matter. A background tab is

@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { Chat } from '@ai-sdk/vue'
 import { getToolName, isReasoningUIPart, isTextUIPart, isToolUIPart, lastAssistantMessageIsCompleteWithApprovalResponses, type UIMessage } from 'ai'
 import { isPartStreaming, isToolStreaming } from '@nuxt/ui/utils/ai'
 import { createTransport } from '../lib/agent'
 import { allow, mcpToolKey, pageToolKey } from '../lib/permissions'
 import { keys, settings } from '../lib/settings'
-import { activeTab, canRead, type TabInfo } from '../lib/tabs'
+import type { TabInfo } from '../lib/tabs'
 import { saveChat } from '../lib/history'
 import TabPicker from './TabPicker.vue'
 import ModelPicker from './ModelPicker.vue'
@@ -18,7 +18,6 @@ const emit = defineEmits<{ saved: [] }>()
 
 const input = ref('')
 const attached = ref<TabInfo[]>([])
-const current = ref<TabInfo | null>(null)
 
 const provider = computed(() => settings.value.providers.find(p => p.id === settings.value.providerId))
 const ready = computed(() => !!provider.value && !!settings.value.model)
@@ -57,23 +56,6 @@ watch(() => props.chatId, makeChat)
 const status = computed(() => chat.value!.status)
 const messages = computed(() => chat.value!.messages)
 const error = computed(() => chat.value!.error)
-
-async function refreshCurrent() {
-  current.value = await activeTab()
-}
-const onActivated = () => refreshCurrent()
-const onUpdated = (_: number, info: chrome.tabs.OnUpdatedInfo) => { if (info.status === 'complete' || info.title) refreshCurrent() }
-onMounted(() => {
-  refreshCurrent()
-  chrome.tabs.onActivated.addListener(onActivated)
-  chrome.tabs.onUpdated.addListener(onUpdated)
-  chrome.windows.onFocusChanged.addListener(onActivated)
-})
-onUnmounted(() => {
-  chrome.tabs.onActivated.removeListener(onActivated)
-  chrome.tabs.onUpdated.removeListener(onUpdated)
-  chrome.windows.onFocusChanged.removeListener(onActivated)
-})
 
 function send(text = input.value) {
   if (!text.trim() || !ready.value) return
@@ -315,19 +297,8 @@ async function copy(m: UIMessage) {
         @submit="send()"
       >
         <template #header>
-          <div v-if="current || attached.length" class="flex flex-wrap gap-1.5">
-            <UBadge
-              v-if="current && canRead(current.url)"
-              color="neutral"
-              variant="outline"
-              size="md"
-              class="max-w-full"
-              :avatar="current.favIconUrl ? { src: current.favIconUrl } : undefined"
-              :icon="current.favIconUrl ? undefined : 'i-lucide-globe'"
-            >
-              <span class="truncate max-w-48">{{ current.title || current.url }}</span>
-              <span class="text-dimmed">· current</span>
-            </UBadge>
+          <!-- Only tabs attached with @. The model is told the active tab and can read any tab, so it needs no chip. -->
+          <div v-if="attached.length" class="flex flex-wrap gap-1.5">
             <UBadge
               v-for="t in attached"
               :key="t.id"

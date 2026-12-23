@@ -59,7 +59,7 @@ try {
   await panel.goto(`chrome-extension://${id}/sidepanel.html`)
 
   // Settings with a provider being added.
-  await panel.getByRole('button', { name: 'Add' }).click()
+  await panel.getByRole('button', { name: 'Add', exact: true }).click()
   await panel.getByRole('menuitem', { name: 'Custom / gateway' }).click()
   await panel.getByPlaceholder('My gateway').fill('Local test server')
   await panel.getByPlaceholder('https://api.openai.com/v1').fill(mock.url)
