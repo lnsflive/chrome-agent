@@ -329,16 +329,65 @@ try {
     await reopened.locator('article').first().waitFor({ timeout: 10000 }).catch(() => {})
     check('closing and reopening the panel returns to the open chat, with its messages', (await reopened.locator('article').last().innerText().catch(() => '')) === lastAnswer)
 
-    // Rename from the history list; the name sticks after another reply.
-    await reopened.getByRole('button', { name: 'Chat history' }).click()
-    const title = (await reopened.locator('[data-chat-list] li').first().locator('p').first().innerText()).trim()
-    await reopened.getByRole('button', { name: `Rename ${title}` }).click()
+    // The header: New chat and the sidebar toggle on the left, the chat's title and actions in the middle.
+    const left = await reopened.locator('header button').evaluateAll(b => b.slice(0, 2).map(x => x.getAttribute('aria-label')))
+    check('header starts with New chat, then the sidebar toggle', JSON.stringify(left) === '["New chat","Toggle sidebar"]', JSON.stringify(left))
+
+    // Rename from the title's menu; the sidebar shows the new name.
+    await reopened.getByRole('button', { name: 'Chat actions' }).click()
+    await reopened.getByRole('menuitem', { name: 'Rename' }).click()
     await reopened.locator('input[data-rename-input]').fill('Shopping notes')
     await reopened.keyboard.press('Enter')
-    await reopened.locator('[data-chat-list]').getByText('Shopping notes').waitFor()
-    await reopened.keyboard.press('Escape')
-    check('chat renamed', (await reopened.locator('[data-chat-title]').innerText()) === 'Shopping notes')
+    await reopened.locator('[data-chat-title]').getByText('Shopping notes').waitFor()
+    check('chat renamed from its title', (await reopened.locator('[data-chat-title]').innerText()).trim() === 'Shopping notes')
+
+    // Pin it from the sidebar's row menu: it moves to Pinned.
+    await reopened.getByRole('button', { name: 'Toggle sidebar' }).click()
+    await reopened.getByRole('button', { name: 'Actions for Shopping notes' }).click()
+    await reopened.getByRole('menuitem', { name: 'Pin' }).click()
+    await reopened.locator('[data-pinned]').getByText('Shopping notes').waitFor()
+    check('pinned chat listed under Pinned', !(await reopened.locator('[data-recents]').getByText('Shopping notes').count()))
+
+    // Delete asks first; Cancel keeps it, Delete removes it.
+    const victim = (await reopened.locator('[data-recents] li').first().innerText()).trim()
+    await reopened.getByRole('button', { name: `Actions for ${victim}` }).click()
+    await reopened.getByRole('menuitem', { name: 'Delete' }).click()
+    await reopened.getByRole('button', { name: 'Cancel' }).click()
+    const kept = await reopened.locator('[data-recents]').getByText(victim, { exact: true }).count()
+    await reopened.getByRole('button', { name: 'Toggle sidebar' }).click().catch(() => {})
+    if (!(await reopened.locator('[data-recents]').isVisible())) await reopened.getByRole('button', { name: 'Toggle sidebar' }).click()
+    await reopened.getByRole('button', { name: `Actions for ${victim}` }).click()
+    await reopened.getByRole('menuitem', { name: 'Delete' }).click()
+    await reopened.locator('[data-confirm-delete]').click()
+    await reopened.locator('[data-recents]').getByText(victim, { exact: true }).waitFor({ state: 'detached' })
+    const stored = await sw.evaluate(async () => (await chrome.storage.local.get('chats')).chats.map(c => c.title))
+    check('delete asks first, then removes the chat', kept === 1 && !stored.includes(victim), victim)
+
+    // "New chat in Pinned": the next chat started there is pinned once it is saved.
+    await reopened.getByRole('button', { name: 'New chat in Pinned' }).click()
+    await recipe.bringToFront()
+    await reopened.getByPlaceholder(/Ask about/).fill('How hot is the oven?')
+    await reopened.getByPlaceholder(/Ask about/).press('Enter')
+    await waitForReply(reopened, 0)
+    const pins = await sw.evaluate(async () => (await chrome.storage.local.get('chats')).chats.filter(c => c.pinned).map(c => c.title))
+    check('New chat in Pinned is pinned when saved', pins.includes('How hot is the oven?') && pins.includes('Shopping notes'), JSON.stringify(pins))
+
+    // The prompt sizes itself again once the panel has a width (it loads before Chrome gives it one).
+    // The one line is a draft the panel restores, as it is when Chrome reopens the side panel.
+    await reopened.getByPlaceholder(/Ask about/).fill('one line')
+    await reopened.waitForTimeout(400)
     await reopened.close()
+    const narrow = await ctx.newPage()
+    await narrow.setViewportSize({ width: 1, height: 720 })
+    await narrow.goto(`chrome-extension://${id}/sidepanel.html`)
+    await narrow.waitForFunction(() => document.querySelector('textarea')?.value === 'one line', null, { timeout: 10000 })
+    await narrow.waitForTimeout(400)
+    await narrow.setViewportSize({ width: 420, height: 720 })
+    await narrow.waitForTimeout(400)
+    check('one line stays one row after the panel opens', (await narrow.locator('textarea').evaluate(el => el.rows)) === 1)
+    await narrow.getByPlaceholder(/Ask about/).fill('')
+    await narrow.waitForTimeout(400)
+    await narrow.close()
 
     // A message typed in a new chat survives closing the panel, and going temporary and back.
     await panel.getByRole('button', { name: 'New chat' }).click()
@@ -371,7 +420,7 @@ try {
     await panel.getByRole('button', { name: 'Leave temporary chat' }).click()
     check('leaving temporary chat restores the chat and what was typed', !(await panel.locator('article').count()) && (await panel.getByPlaceholder(/Ask about/).inputValue()) === 'half-typed question')
   }
-  await panel.getByRole('button', { name: 'Chat history' }).click()
+  await panel.getByRole('button', { name: 'Toggle sidebar' }).click()
   await panel.waitForTimeout(500)
   await panel.screenshot({ path: `${out}/07-history.png`, timeout: 5000 }).catch(() => {}) // headless capture of the open slideover sometimes hangs; it is a debugging aid only
 } catch (e) {

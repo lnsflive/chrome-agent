@@ -104,9 +104,14 @@ try {
   await prompt.fill('What tabs do I have open?')
   await prompt.press('Enter')
   await reply(panel, 0)
-  await panel.getByRole('button', { name: 'Chat history' }).click()
-  await panel.locator('[data-chat-list] li').nth(1).waitFor()
+  // Pin the first chat so the sidebar shows both sections.
+  await panel.getByRole('button', { name: 'Toggle sidebar' }).click()
+  await panel.getByRole('button', { name: 'Actions for Summarize this itinerary' }).click()
+  await panel.getByRole('menuitem', { name: 'Pin' }).click()
+  await panel.locator('[data-pinned]').getByText('Summarize this itinerary').waitFor()
+  await panel.getByRole('button', { name: 'Actions for What tabs do I have open?' }).click()
   await shot(panel, 'sessions')
+  await panel.keyboard.press('Escape')
 } finally {
   await ctx.close(); site.close(); mock.server.close(); rmSync(profile, { recursive: true, force: true })
 }

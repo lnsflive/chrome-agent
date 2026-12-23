@@ -9,6 +9,7 @@ export interface ChatSummary {
   model?: string
   // A title the user gave it; otherwise it is taken from the first message.
   renamed?: boolean
+  pinned?: boolean
 }
 
 const INDEX = 'chats'
@@ -40,14 +41,32 @@ export async function saveChat(id: string, messages: UIMessage[], model?: string
   const all = await listChats()
   const previous = all.find(c => c.id === id)
   const index = all.filter(c => c.id !== id)
+  // "New chat in Pinned" marks a chat before it exists; it is pinned when first saved.
+  const { [PENDING_PIN]: pendingPin } = await chrome.storage.local.get(PENDING_PIN)
   index.push({
     id,
     title: previous?.renamed ? previous.title : titleFrom(messages),
     renamed: previous?.renamed,
+    pinned: previous?.pinned || pendingPin === id || undefined,
     updatedAt: Date.now(),
     model: model ?? previous?.model
   })
   await chrome.storage.local.set({ [key(id)]: stripImages(messages), [INDEX]: index })
+  if (pendingPin === id) await chrome.storage.local.remove(PENDING_PIN)
+}
+
+const PENDING_PIN = 'pendingPin'
+export async function pinWhenSaved(id: string | null) {
+  if (id) await chrome.storage.local.set({ [PENDING_PIN]: id })
+  else await chrome.storage.local.remove(PENDING_PIN)
+}
+
+export async function pinChat(id: string, pinned: boolean) {
+  const index = await listChats()
+  const chat = index.find(c => c.id === id)
+  if (!chat) return
+  chat.pinned = pinned || undefined
+  await chrome.storage.local.set({ [INDEX]: index })
 }
 
 export async function renameChat(id: string, title: string) {

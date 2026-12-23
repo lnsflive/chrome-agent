@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { Chat } from '@ai-sdk/vue'
 import { getToolName, isReasoningUIPart, isTextUIPart, isToolUIPart, lastAssistantMessageIsCompleteWithApprovalResponses, type UIMessage } from 'ai'
 import { isPartStreaming, isToolStreaming } from '@nuxt/ui/utils/ai'
@@ -20,6 +20,28 @@ const emit = defineEmits<{ saved: [] }>()
 const input = ref('')
 // A normal chat keeps what you typed: restored when the chat opens, saved as you type.
 if (!props.temporary) loadDraft(props.chatId).then(text => { if (!input.value) input.value = text })
+// The prompt sizes itself by measuring its text. Measured while hidden (behind Settings) or while the
+// panel is still opening, it has no width, so one line reads as many and the box sticks at its
+// tallest. Measure again whenever its width changes: shown again, panel opened or resized.
+const prompt = useTemplateRef<{ textareaRef: HTMLTextAreaElement | null }>('prompt')
+const MAX_ROWS = 10
+function fitPrompt() {
+  const el = prompt.value?.textareaRef
+  if (!el || !el.clientWidth) return
+  el.rows = 1
+  const styles = getComputedStyle(el)
+  const line = Number.parseFloat(styles.lineHeight) || 20
+  const padding = Number.parseFloat(styles.paddingTop) + Number.parseFloat(styles.paddingBottom)
+  el.rows = Math.max(1, Math.min(MAX_ROWS, Math.round((el.scrollHeight - padding) / line)))
+}
+let width = 0
+const resized = new ResizeObserver(([entry]) => {
+  const w = Math.round(entry?.contentRect.width ?? 0)
+  if (w && w !== width) fitPrompt()
+  width = w
+})
+onMounted(() => { const el = prompt.value?.textareaRef; if (el) resized.observe(el) })
+onUnmounted(() => resized.disconnect())
 let draftTimer: ReturnType<typeof setTimeout> | undefined
 watch(input, text => {
   if (props.temporary) return
@@ -304,12 +326,13 @@ async function copy(m: UIMessage) {
         @update:open="chat!.clearError()"
       />
       <UChatPrompt
+        ref="prompt"
         v-model="input"
         :status="status"
         :disabled="!ready"
         :placeholder="ready ? 'Ask about this tab or any open tab…' : 'Add a provider and pick a model to start'"
         variant="subtle"
-        :maxrows="10"
+        :maxrows="MAX_ROWS"
         @submit="send()"
       >
         <template #header>

@@ -29,7 +29,7 @@
   <tr>
     <td><a href="docs/screenshots/attach-tab.png"><img src="docs/readme/screenshots/attach-tab.png" width="160" alt="A second open tab attached to the prompt as a chip"></a></td>
     <td><a href="docs/screenshots/answer.png"><img src="docs/readme/screenshots/answer.png" width="160" alt="Answers about the current tab and an attached tab, after reading the pages and taking a screenshot"></a></td>
-    <td><a href="docs/screenshots/sessions.png"><img src="docs/readme/screenshots/sessions.png" width="160" alt="Saved chats in the history panel, each with rename and delete"></a></td>
+    <td><a href="docs/screenshots/sessions.png"><img src="docs/readme/screenshots/sessions.png" width="160" alt="The sidebar with a pinned chat, recent chats and a row menu to pin, rename or delete"></a></td>
     <td><a href="docs/screenshots/models.png"><img src="docs/readme/screenshots/models.png" width="160" alt="Model picker listing models discovered from the provider"></a></td>
     <td><a href="docs/screenshots/settings.png"><img src="docs/readme/screenshots/settings.png" width="160" alt="Adding a provider with a base URL and a masked API key"></a></td>
   </tr>
@@ -57,7 +57,9 @@ It can also use the tools of MCP servers you add, such as your own services.
 
 - **Every tab.** The model knows which tab you are on and can read any open tab, so "this page" just works.
 - **Chats that stay.** Closing the panel or opening Settings keeps you in the same chat, with its
-  messages and anything you had typed. The history lists every chat to reopen, rename or delete.
+  messages and anything you had typed. The sidebar lists pinned chats and recent ones; the chat's
+  title at the top and each row's **…** menu pin, rename or delete it. **New chat in Pinned**
+  starts a chat that is pinned once it is saved.
 - **Temporary chats.** The glasses button starts a chat that is never saved and is gone when you
   leave it; switching back returns you to the chat you were in.
 - **Attach any tab.** **@** opens a searchable list of open tabs. Attached tabs show as chips on

@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref, shallowRef } from 'vue'
+import { computed, nextTick, onMounted, ref, shallowRef } from 'vue'
 import type { UIMessage } from 'ai'
 import ChatView from './components/ChatView.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
+import ChatRow from './components/ChatRow.vue'
 import { loadSettings, loaded, settings } from './lib/settings'
-import { deleteChat, lastOpen, listChats, loadChat, rememberOpen, renameChat, type ChatSummary } from './lib/history'
+import { deleteChat, lastOpen, listChats, loadChat, pinChat, pinWhenSaved, rememberOpen, renameChat, type ChatSummary } from './lib/history'
 
 const view = ref<'chat' | 'settings'>('chat')
 const chatId = ref<string>(crypto.randomUUID())
@@ -29,13 +30,15 @@ onMounted(async () => {
   if (!settings.value.providers.length) view.value = 'settings'
 })
 
-function newChat(asTemporary = false) {
+function newChat(asTemporary = false, pinned = false) {
   initial.value = []
   chatId.value = crypto.randomUUID()
   temporary.value = asTemporary
   view.value = 'chat'
+  historyOpen.value = false
   // A new normal chat is remembered at once, so a message typed in it comes back too.
   if (!asTemporary) rememberOpen(chatId.value)
+  pinWhenSaved(pinned ? chatId.value : null)
 }
 
 // The incognito button. Going temporary starts an empty chat that is never saved; coming back
@@ -76,6 +79,7 @@ async function removeChat(id: string) {
   if (id === chatId.value) newChat()
 }
 
+// Rename happens in place: in the sidebar row, or in the title at the top.
 const renaming = ref<string | null>(null)
 const renameText = ref('')
 async function startRename(c: ChatSummary) {
@@ -89,9 +93,34 @@ async function finishRename() {
   renaming.value = null
   await refreshHistory()
 }
+async function togglePin(c: ChatSummary) {
+  await pinChat(c.id, !c.pinned)
+  await refreshHistory()
+}
 
-const when = (t: number) => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(t)
-const currentTitle = () => temporary.value ? 'Temporary chat' : chats.value.find(c => c.id === chatId.value)?.title ?? 'Chrome Agent'
+// Delete asks first: it cannot be undone.
+const deleting = ref<ChatSummary | null>(null)
+async function confirmDelete() {
+  if (deleting.value) await removeChat(deleting.value.id)
+  deleting.value = null
+}
+
+// The same actions in the title menu and in each sidebar row.
+const actionsFor = (c: ChatSummary) => [
+  [
+    { label: c.pinned ? 'Unpin' : 'Pin', icon: c.pinned ? 'i-lucide-pin-off' : 'i-lucide-pin', onSelect: () => togglePin(c) },
+    { label: 'Rename', icon: 'i-lucide-pencil', onSelect: () => startRename(c) }
+  ],
+  [{ label: 'Delete', icon: 'i-lucide-trash-2', color: 'error' as const, onSelect: () => { deleting.value = c } }]
+]
+
+const current = computed(() => temporary.value ? undefined : chats.value.find(c => c.id === chatId.value))
+const pinned = computed(() => chats.value.filter(c => c.pinned))
+const recents = computed(() => chats.value.filter(c => !c.pinned))
+const pinnedOpen = ref(true)
+const deleteOpen = computed({ get: () => !!deleting.value, set: v => { if (!v) deleting.value = null } })
+
+
 </script>
 
 <template>
@@ -101,31 +130,35 @@ const currentTitle = () => temporary.value ? 'Temporary chat' : chats.value.find
       <!-- The chat stays mounted while Settings is open, so a reply keeps streaming and nothing is lost. -->
       <div v-show="view === 'chat'" class="flex flex-col flex-1 min-h-0">
         <header class="flex items-center gap-1 px-2 h-12 border-b border-default shrink-0">
-          <USlideover v-model:open="historyOpen" side="left" title="Chats" :ui="{ content: 'max-w-72' }">
-            <UTooltip text="Chat history">
-              <UButton icon="i-lucide-history" color="neutral" variant="ghost" size="sm" aria-label="Chat history" @click="refreshHistory" />
-            </UTooltip>
-            <template #body>
-              <UButton icon="i-lucide-square-pen" label="New chat" color="neutral" variant="ghost" block class="justify-start mb-2" @click="newChat(); historyOpen = false" />
-              <p v-if="!chats.length" class="text-sm text-muted px-2">No saved chats yet.</p>
-              <ul class="space-y-1" data-chat-list>
-                <li v-for="c in chats" :key="c.id" class="group flex items-center gap-1 rounded-md hover:bg-elevated" :class="c.id === chatId && !temporary && 'bg-elevated'">
-                  <form v-if="renaming === c.id" class="flex-1 px-1 py-1" @submit.prevent="finishRename">
-                    <UInput v-model="renameText" size="sm" autofocus data-rename-input aria-label="Chat name" @blur="finishRename" @keydown.esc="renaming = null" />
-                  </form>
-                  <button v-else class="flex-1 min-w-0 text-left px-2 py-1.5" @click="openChat(c.id)">
-                    <p class="text-sm truncate">{{ c.title }}</p>
-                    <p class="text-xs text-muted truncate">{{ when(c.updatedAt) }}<template v-if="c.model"> · {{ c.model }}</template></p>
-                  </button>
-                  <template v-if="renaming !== c.id">
-                    <UButton icon="i-lucide-pencil" color="neutral" variant="ghost" size="xs" class="opacity-0 group-hover:opacity-100 focus:opacity-100" :aria-label="`Rename ${c.title}`" @click="startRename(c)" />
-                    <UButton icon="i-lucide-trash-2" color="neutral" variant="ghost" size="xs" class="opacity-0 group-hover:opacity-100 focus:opacity-100" :aria-label="`Delete ${c.title}`" @click="removeChat(c.id)" />
-                  </template>
-                </li>
-              </ul>
-            </template>
-          </USlideover>
-          <h1 class="font-semibold text-sm flex-1 truncate px-1" data-chat-title>{{ currentTitle() }}</h1>
+          <UTooltip text="New chat">
+            <UButton icon="i-lucide-square-pen" color="neutral" variant="ghost" size="sm" aria-label="New chat" @click="newChat()" />
+          </UTooltip>
+          <UTooltip text="Toggle sidebar">
+            <UButton icon="i-lucide-panel-left" color="neutral" variant="ghost" size="sm" aria-label="Toggle sidebar" :aria-expanded="historyOpen" @click="refreshHistory(); historyOpen = !historyOpen" />
+          </UTooltip>
+
+          <!-- The open chat's title, and its actions. A new or temporary chat has none yet. -->
+          <div class="flex-1 min-w-0 flex justify-center">
+            <form v-if="current && renaming === current.id && !historyOpen" class="w-full max-w-56" @submit.prevent="finishRename">
+              <UInput v-model="renameText" size="sm" autofocus data-rename-input aria-label="Chat name" @blur="finishRename" @keydown.esc="renaming = null" />
+            </form>
+            <UDropdownMenu v-else-if="current" :items="actionsFor(current)" :content="{ align: 'center' }">
+              <UButton
+                :label="current.title"
+                :trailing-icon="current.pinned ? undefined : 'i-lucide-chevron-down'"
+                :icon="current.pinned ? 'i-lucide-pin' : undefined"
+                color="neutral"
+                variant="ghost"
+                size="sm"
+                class="max-w-full"
+                :ui="{ label: 'truncate' }"
+                data-chat-title
+                aria-label="Chat actions"
+              />
+            </UDropdownMenu>
+            <span v-else class="text-sm text-muted truncate" data-chat-title>{{ temporary ? 'Temporary chat' : 'New chat' }}</span>
+          </div>
+
           <UTooltip :text="temporary ? 'Leave temporary chat' : 'Temporary chat'">
             <UButton
               :icon="temporary ? 'i-lucide-hat-glasses' : 'i-lucide-glasses'"
@@ -137,13 +170,77 @@ const currentTitle = () => temporary.value ? 'Temporary chat' : chats.value.find
               @click="toggleTemporary"
             />
           </UTooltip>
-          <UTooltip text="New chat">
-            <UButton icon="i-lucide-square-pen" color="neutral" variant="ghost" size="sm" aria-label="New chat" @click="newChat()" />
-          </UTooltip>
           <UTooltip text="Settings">
             <UButton icon="i-lucide-settings" color="neutral" variant="ghost" size="sm" aria-label="Settings" @click="view = 'settings'" />
           </UTooltip>
         </header>
+
+        <USlideover v-model:open="historyOpen" side="left" :ui="{ content: 'max-w-72', header: 'hidden', body: 'p-2 sm:p-2' }" title="Chats" description="Pinned and recent chats">
+          <template #body>
+            <div class="flex items-center gap-1 mb-2">
+              <UButton icon="i-lucide-square-pen" label="New chat" color="neutral" variant="ghost" class="flex-1 justify-start" @click="newChat()" />
+              <UTooltip text="Toggle sidebar">
+                <UButton icon="i-lucide-panel-left" color="neutral" variant="ghost" size="sm" aria-label="Close sidebar" @click="historyOpen = false" />
+              </UTooltip>
+            </div>
+
+            <section class="mb-3" data-pinned>
+              <div class="group/head flex items-center justify-between px-2 h-8">
+                <button class="flex items-center gap-1 text-xs font-medium text-muted" :aria-expanded="pinnedOpen" @click="pinnedOpen = !pinnedOpen">
+                  Pinned <UIcon :name="pinnedOpen ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'" class="size-3.5" />
+                </button>
+                <UTooltip text="New chat in Pinned">
+                  <UButton icon="i-lucide-square-pen" color="neutral" variant="ghost" size="xs" aria-label="New chat in Pinned" @click="newChat(false, true)" />
+                </UTooltip>
+              </div>
+              <template v-if="pinnedOpen">
+                <p v-if="!pinned.length" class="text-xs text-dimmed px-2 py-1">Pin a chat to keep it here.</p>
+                <ul class="space-y-0.5" data-chat-list="pinned">
+                  <li v-for="c in pinned" :key="c.id">
+                  <ChatRow
+                    :chat="c"
+                    :active="c.id === chatId && !temporary"
+                    :renaming="renaming === c.id"
+                    v-model:rename-text="renameText"
+                    :actions="actionsFor(c)"
+                    @open="openChat(c.id)"
+                    @finish-rename="finishRename"
+                    @cancel-rename="renaming = null"
+                  />
+                </li>
+                </ul>
+              </template>
+            </section>
+
+            <section data-recents>
+              <p class="text-xs font-medium text-muted px-2 h-8 flex items-center">Recents</p>
+              <p v-if="!recents.length" class="text-xs text-dimmed px-2 py-1">No saved chats yet.</p>
+              <ul class="space-y-0.5" data-chat-list>
+                <li v-for="c in recents" :key="c.id">
+                  <ChatRow
+                    :chat="c"
+                    :active="c.id === chatId && !temporary"
+                    :renaming="renaming === c.id"
+                    v-model:rename-text="renameText"
+                    :actions="actionsFor(c)"
+                    @open="openChat(c.id)"
+                    @finish-rename="finishRename"
+                    @cancel-rename="renaming = null"
+                  />
+                </li>
+              </ul>
+            </section>
+          </template>
+        </USlideover>
+
+        <UModal v-model:open="deleteOpen" title="Delete chat?" :description="deleting ? `“${deleting.title}” will be deleted. This cannot be undone.` : ''">
+          <template #footer>
+            <div class="flex justify-end gap-2 w-full">
+              <UButton label="Cancel" color="neutral" variant="outline" @click="deleting = null" />
+              <UButton label="Delete" color="error" data-confirm-delete @click="confirmDelete" />
+            </div>
+          </template>
+        </UModal>
         <ChatView :key="chatId" :chat-id="chatId" :initial-messages="initial" :temporary="temporary" @saved="onSaved" />
       </div>
     </div>
