@@ -11,6 +11,9 @@ todos:
   - id: save-failure-e2e
     content: "E2e: make chrome.storage.local.set reject once and check the toast shows and the chat is still on screen."
     status: pending
+  - id: settings-in-sidebar
+    content: "Move Settings from the header to the bottom of the sidebar, and split it into sections (Providers, MCP servers, Permissions, Vault, Passphrase, Instructions) so it can grow."
+    status: pending
   - id: vault-store
     content: "Add src/lib/vault.ts: named entries {name, kind: env|secret, sites[], remember}; secret values kept like provider keys (local or session) and never returned to the panel UI."
     status: pending
@@ -92,6 +95,13 @@ rest behind a passphrase.
 - **What encryption does not cover.** It protects at rest and while locked. While unlocked, the
   extension and anything controlling the running browser can use secrets. A page that receives a
   typed value can read it, and the site lock is the guard there.
+
+## Settings layout
+
+Settings leaves the header and becomes the last item at the bottom of the sidebar, so the header
+keeps only chat actions. Inside Settings, each area is its own section with a short list on the left
+or a stacked list in the narrow panel. The vault and passphrase UI todos build on
+`settings-in-sidebar`.
 
 ## Acceptance
 

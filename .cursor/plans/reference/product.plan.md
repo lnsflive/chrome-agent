@@ -66,7 +66,8 @@ The picker next to the model (`src/components/PermissionPicker.vue`) is stored a
 
 - Chats persist across panel close and Settings. The last open chat and per-chat drafts are restored.
 - Header: New chat, Toggle sidebar, centred title menu (Pin, Rename, Delete), temporary chat
-  toggle (hat-glasses icon, highlighted when on), Export (Markdown or JSON), Settings.
+  toggle (hat-glasses icon, highlighted when on), Export (Markdown or JSON), Settings (moving to
+  the sidebar: `settings-in-sidebar`).
 - Sidebar: Pinned (with "New chat in Pinned") and Recents, each row with rename and actions.
 - Temporary chats are never saved, and leaving one returns to the chat that was open before.
 - Message toolbar, always visible icons with tooltips. Your messages: Copy, Branch in new chat,
