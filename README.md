@@ -56,6 +56,10 @@ It can also use the tools of MCP servers you add, such as your own services.
 ## Features
 
 - **Every tab.** The model knows which tab you are on and can read any open tab, so "this page" just works.
+- **Chats that stay.** Closing the panel or opening Settings keeps you in the same chat, with its
+  messages and anything you had typed. The history lists every chat to reopen, rename or delete.
+- **Temporary chats.** The glasses button starts a chat that is never saved and is gone when you
+  leave it; switching back returns you to the chat you were in.
 - **Attach any tab.** **@** opens a searchable list of open tabs. Attached tabs show as chips on
   the message and stay available to later turns, so follow-ups can refer back to them.
 - **Screenshots.** The model can capture a tab when layout or images matter. A background tab is
