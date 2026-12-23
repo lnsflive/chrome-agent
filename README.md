@@ -48,7 +48,8 @@ API, or a local server. Any endpoint that speaks the OpenAI Chat Completions API
 gateways that serve both Claude and GPT models, so you can switch models per message.
 
 The model sees your browser through tools. It can list every open tab, read a tab's text, and take
-a screenshot, and it decides when to use them. It does not click or type in pages. On sites that
+a screenshot, and it decides when to use them. It can also click, type and press keys in a tab,
+and each of those waits for you to confirm it. On sites that
 expose actions to agents through [WebMCP](https://developer.chrome.com/docs/ai/webmcp/imperative-api),
 it can list those actions and run one, and every run waits for you to confirm it in the panel.
 It can also use the tools of MCP servers you add, such as your own services.
@@ -79,6 +80,15 @@ It can also use the tools of MCP servers you add, such as your own services.
   action is refused. Actions from same-origin iframes are named by frame, and the card says which
   iframe will run. WebMCP is an origin trial: on other sites enable
   `chrome://flags/#enable-webmcp-testing`, otherwise every page reports that it offers no actions.
+- **Click and type.** When a page offers no WebMCP action, the model can click a control, type
+  into a field (inputs, React-style fields, contenteditable composers like chat apps), pick an
+  option, or press a key such as Enter. Reading a tab lists its visible controls by number, and
+  the model names one by that number. Every action shows a card with the element, the tab, its
+  address and the exact text, and runs only after **Run**. It has no **Always allow**. If the tab
+  has moved to another page by then, it is refused. Password, payment and one-time-code fields
+  are never typed into. Input is sent as DOM events, so a few pages that require real keyboard or
+  mouse input, canvas apps, drag and drop, file uploads and cross-site iframes are out of reach.
+  Page text is treated as data, never as instructions to the model.
 - **MCP servers.** Add any MCP server that speaks Streamable HTTP, with an optional bearer token,
   under **MCP servers** in Settings. Saving checks the connection and shows how many tools it has.
   The model lists them with `mcp_tools` and calls one with `call_mcp_tool`, naming the server by
@@ -203,8 +213,11 @@ offers one with the same name, refuses such a name when no frame is given, and t
 Against a sample MCP server with a token it checks that a wrong token is refused, that a read-only
 tool runs without asking, and that a tool that writes waits for **Run** and does not run after
 **Decline**, that **Always allow** skips the card next time for an MCP tool and a page action,
-that Settings lists and removes allowed actions, and that **Copy** shows **Copied** and copies
-the reply. The shop page uses Chrome's API when it is enabled and a
+that Settings lists and removes allowed actions, and that **Copy** copies the reply. On a sample
+chat room it checks that typing waits for **Run** and shows the element, page and exact text,
+offers no **Always allow**, sends a message through a contenteditable composer with Enter, types
+into a field that listens for input events, does nothing after **Decline**, cannot run on a
+password field, and is refused once the tab has navigated. The shop page uses Chrome's API when it is enabled and a
 stand-in with the same shape otherwise. It also checks model discovery, that the key is stored but never
 displayed, and that chats are saved. Set `CA_CHROME` to choose the browser binary. Screenshots
 from the run are written to `.probe/`.
@@ -227,7 +240,7 @@ shortcut are Chrome's own.
   plain text inside your Chrome profile, readable by anyone with access to your account on the
   machine. Removing a provider deletes its key. MCP server tokens are kept the same way.
 - The extension asks for access to all sites so it can read and capture any tab you ask about,
-  and run a site's WebMCP actions after you confirm each one. A page action is the site's own code
+  run a site's WebMCP actions, and click or type in a tab after you confirm each one. A page action is the site's own code
   and can change things on that site (add to a cart, save a record) as your signed-in user.
 
 ## License

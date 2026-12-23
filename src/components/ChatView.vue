@@ -4,6 +4,7 @@ import { Chat } from '@ai-sdk/vue'
 import { getToolName, isReasoningUIPart, isTextUIPart, isToolUIPart, lastAssistantMessageIsCompleteWithApprovalResponses, type UIMessage } from 'ai'
 import { isPartStreaming, isToolStreaming } from '@nuxt/ui/utils/ai'
 import { createTransport } from '../lib/agent'
+import { describeTarget, validateAction, type InputAction } from '../lib/input'
 import { allow, mcpToolKey, pageToolKey } from '../lib/permissions'
 import { keys, settings } from '../lib/settings'
 import type { TabInfo } from '../lib/tabs'
@@ -138,7 +139,8 @@ const TOOL_LABELS: Record<string, [string, string]> = {
   page_tools: ['Checked page actions', 'i-lucide-list-checks'],
   call_page_tool: ['Ran page action', 'i-lucide-zap'],
   mcp_tools: ['Checked MCP tools', 'i-lucide-plug'],
-  call_mcp_tool: ['Called MCP tool', 'i-lucide-plug-zap']
+  call_mcp_tool: ['Called MCP tool', 'i-lucide-plug-zap'],
+  act_in_tab: ['Acted on page', 'i-lucide-mouse-pointer-click']
 }
 
 type ToolPart = Parameters<typeof getToolName>[0]
@@ -152,6 +154,14 @@ function toolLabel(part: ToolPart) {
     if (part.state === 'approval-requested') label = 'Asks to run page action'
     if (part.state === 'output-denied') [label, icon] = ['Declined page action', 'i-lucide-ban']
     return { label, icon, suffix: input?.name }
+  }
+  if (name === 'act_in_tab') {
+    const a = input as Partial<InputAction> | undefined
+    const verb = a?.action === 'type' ? 'Typed' : a?.action === 'press' ? 'Pressed a key' : 'Clicked'
+    if (part.state === 'approval-requested') label = 'Asks to act on page'
+    else if (part.state === 'output-denied') [label, icon] = ['Declined page input', 'i-lucide-ban']
+    else label = verb
+    return { label, icon, suffix: (output as { tab?: { title?: string } } | undefined)?.tab?.title }
   }
   if (name === 'call_mcp_tool') {
     if (part.state === 'approval-requested') label = 'Asks to call MCP tool'
@@ -183,6 +193,39 @@ function pendingAction(part: ToolPart) {
     args: JSON.stringify(input.input ?? {}, null, 2)
   }
 }
+// Clicking, typing and key presses wait for Run. The card names the element as the page describes it
+// (looked up once per request), not as the model does.
+const targets = ref<Record<string, { name: string, tag: string, type?: string, blocked?: string } | null | 'loading'>>({})
+function pendingInput(part: ToolPart) {
+  if (getToolName(part) !== 'act_in_tab' || part.state !== 'approval-requested') return null
+  const input = (part.input ?? {}) as Partial<InputAction>
+  const id = part.approval.id
+  if (!(id in targets.value)) {
+    targets.value[id] = 'loading'
+    if (input.tabId !== undefined && input.ref !== undefined)
+      describeTarget(input.tabId, input.ref).then(t => { targets.value[id] = t }).catch(() => { targets.value[id] = null })
+    else targets.value[id] = null
+  }
+  const tabId = input.tabId
+  if (tabId !== undefined && !(tabId in tabTitles.value)) {
+    tabTitles.value[tabId] = `tab ${tabId}`
+    chrome.tabs.get(tabId).then(t => { tabTitles.value[tabId] = t.title || t.url || `tab ${tabId}` }).catch(() => {})
+  }
+  const target = targets.value[id]
+  const element = target === 'loading' ? 'element…' : target ? `${target.name || target.tag}` : `element ${input.ref} (no longer on the page)`
+  const verb = input.action === 'type' ? 'Type into' : input.action === 'press' ? `Press ${input.key === ' ' ? 'Space' : input.key} in` : 'Click'
+  const blocked = target && target !== 'loading' && input.action === 'type' && target.blocked ? `This is ${target.blocked}; typing into it is never allowed.` : null
+  return {
+    id, verb, element, blocked,
+    kind: target && target !== 'loading' ? [target.tag, target.type].filter(Boolean).join(' ') : '',
+    tab: tabId !== undefined ? tabTitles.value[tabId] : 'unknown tab',
+    url: input.url ?? '',
+    text: input.action === 'type' ? input.text ?? '' : null,
+    submit: input.action === 'type' && input.submit,
+    invalid: validateAction(input)
+  }
+}
+
 // MCP tools that are not read-only change things in that service: each waits for the user too.
 function pendingMcpCall(part: ToolPart) {
   if (getToolName(part) !== 'call_mcp_tool' || part.state !== 'approval-requested') return null
@@ -370,6 +413,28 @@ const retry = (m: UIMessage) => chat.value!.regenerate({ messageId: m.id })
                   <UButton size="sm" label="Run" icon="i-lucide-play" @click="answer(pendingAction(part)!.id, true)" />
                   <UButton size="sm" label="Decline" color="neutral" variant="outline" @click="answer(pendingAction(part)!.id, false)" />
                   <UButton size="sm" :label="`Always allow on ${pendingAction(part)!.site}`" :title="`Run ${pendingAction(part)!.name} on ${pendingAction(part)!.site} without asking from now on`" color="neutral" variant="ghost" @click="alwaysAllow(pendingAction(part)!.id, pendingAction(part)!.key)" />
+                </div>
+              </div>
+              <div
+                v-if="pendingInput(part)"
+                class="rounded-md border border-warning/40 bg-warning/5 p-3 space-y-2 text-sm"
+                data-input-confirm
+              >
+                <p>
+                  {{ pendingInput(part)!.verb }} <span class="font-semibold">“{{ pendingInput(part)!.element }}”</span>
+                  <span v-if="pendingInput(part)!.kind" class="text-muted">({{ pendingInput(part)!.kind }})</span>
+                  on <span class="font-medium">{{ pendingInput(part)!.tab }}</span>?
+                </p>
+                <p class="text-xs text-muted break-all">{{ pendingInput(part)!.url }}</p>
+                <template v-if="pendingInput(part)!.text !== null">
+                  <p class="text-xs text-muted">Exact text{{ pendingInput(part)!.submit ? ', then Enter to send' : '' }}:</p>
+                  <pre class="text-xs bg-elevated rounded p-2 overflow-x-auto max-h-48 whitespace-pre-wrap" data-input-text>{{ pendingInput(part)!.text }}</pre>
+                </template>
+                <p class="text-xs text-muted">It only runs if the tab is still on this page. Only confirm actions you asked for: a page can try to tell the model what to do.</p>
+                <p v-if="pendingInput(part)!.blocked || pendingInput(part)!.invalid" class="text-xs text-error">{{ pendingInput(part)!.blocked || pendingInput(part)!.invalid }}</p>
+                <div class="flex flex-wrap gap-2">
+                  <UButton size="sm" label="Run" icon="i-lucide-play" :disabled="!!pendingInput(part)!.blocked || !!pendingInput(part)!.invalid" @click="answer(pendingInput(part)!.id, true)" />
+                  <UButton size="sm" label="Decline" color="neutral" variant="outline" @click="answer(pendingInput(part)!.id, false)" />
                 </div>
               </div>
               <div

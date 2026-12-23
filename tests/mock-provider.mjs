@@ -30,6 +30,30 @@ function plan(body) {
   const lastAttached = attached.filter(a => a.id !== activeId).at(-1)
   const tabId = /attached|invoice|that/i.test(question) && lastAttached ? lastAttached.id : activeId
 
+  // Acting on a page: read it, then click, type or press a key on the element the question names.
+  //   "Type <text> into <field>" (optionally "and send"), "Click <button>", "Press <key> in <field>".
+  const typeAsk = question.match(/^type "([^"]*)" into (?:the )?(.+?)( and send)?$/i)
+  const clickAsk = question.match(/^click (?:the )?(.+)$/i)
+  const pressAsk = question.match(/^press (\w+) in (?:the )?(.+)$/i)
+  if (typeAsk || clickAsk || pressAsk) {
+    if (!called.includes('read_tab')) return { tool: 'read_tab', args: { tabId: activeId } }
+    const page = parse(results.at(0))
+    const wanted = (typeAsk?.[2] ?? pressAsk?.[2] ?? clickAsk?.[1] ?? '').toLowerCase()
+    const el = page?.elements?.find(e => e.name.toLowerCase().includes(wanted))
+    if (!el) return { answer: `There is no "${wanted}" on this page.` }
+    if (!called.includes('act_in_tab')) {
+      const base = { tabId: page.tabId, url: page.url, ref: el.ref }
+      if (typeAsk) return { tool: 'act_in_tab', args: { ...base, action: 'type', text: typeAsk[1], submit: !!typeAsk[3] } }
+      if (pressAsk) return { tool: 'act_in_tab', args: { ...base, action: 'press', key: pressAsk[1] } }
+      return { tool: 'act_in_tab', args: { ...base, action: 'click' } }
+    }
+    const raw = results.at(1) ? text(results.at(1).content) : ''
+    const done = (() => { try { return JSON.parse(raw) } catch { return raw } })()
+    if (!done || typeof done === 'string' && /denied|declined/i.test(done)) return { answer: 'Nothing was done.' }
+    if (typeof done === 'string' || !done.done) return { answer: `It did not work: ${typeof done === 'string' ? done : JSON.stringify(done)}` }
+    return { answer: `Done: ${typeAsk ? 'typed into' : pressAsk ? 'pressed a key in' : 'clicked'} ${el.name}.` }
+  }
+
   // Page actions (WebMCP): list the page's tools, then run the first one with the item asked for.
   if (/cart|page actions/i.test(question)) {
     if (!called.includes('page_tools')) return { tool: 'page_tools', args: { tabId: activeId } }

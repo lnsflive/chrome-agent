@@ -39,6 +39,25 @@ const pages = {
       executeTool: async (t, input) => tools.find(([source]) => source === t.source)[1].execute(input)
     }
   </script>`,
+  // A chat room like Rocket.Chat: a contenteditable composer that sends on Enter, a search box that
+  // only accepts input the way React does (its value setter), a Clear button and a password field.
+  '/room': `<title>Team Room</title><main><h1>Team Room</h1>
+    <ul id="log"></ul>
+    <label>Search <input id="search" placeholder="Search messages"></label><p id="searched">none</p>
+    <div id="composer" contenteditable="true" role="textbox" aria-label="Message"></div>
+    <button id="clear" type="button">Clear history</button>
+    <label>Password <input type="password" name="password"></label></main><script>
+    const log = document.getElementById('log')
+    document.getElementById('composer').addEventListener('keydown', e => {
+      if (e.key !== 'Enter') return
+      e.preventDefault()
+      const li = document.createElement('li'); li.textContent = e.target.innerText.trim(); log.append(li); e.target.textContent = ''
+    })
+    // Like React: listens to input events and reads the value through the prototype setter's tracker.
+    const search = document.getElementById('search')
+    search.addEventListener('input', e => { document.getElementById('searched').textContent = e.target.value || 'none' })
+    document.getElementById('clear').addEventListener('click', () => { log.textContent = '' })
+  </script>`,
   '/invoice': '<title>Invoice 7731</title><main><h1>Invoice 7731</h1><p>Total due: $4,210.55 by March 9.</p><div style="background:#c026d3;color:white;padding:40px;font-size:40px">PAID</div></main>'
 }
 const server = createServer((req, res) => { res.setHeader('content-type', 'text/html'); res.end(pages[req.url.split('?')[0]] ?? 'not found') })
@@ -319,6 +338,59 @@ try {
 
   const chats = await sw.evaluate(async () => (await chrome.storage.local.get('chats')).chats?.length ?? 0)
   check('chats saved to history', chats === models.length + 3, `${chats} saved`)
+
+  // Acting on a page: every click, type and key press waits for Run and shows the exact text.
+  {
+    const room = await ctx.newPage(); await room.goto(`${origin}/room`)
+    await room.bringToFront()
+    await panel.locator('header').getByRole('button', { name: 'New chat', exact: true }).click()
+    const prompt = panel.getByPlaceholder(/Ask about/)
+    const card = panel.locator('[data-input-confirm]')
+    const logged = () => room.evaluate(() => [...document.querySelectorAll('#log li')].map(li => li.textContent))
+
+    await prompt.fill('Type "Hello team" into the message and send')
+    await prompt.press('Enter')
+    await card.waitFor({ timeout: 30000 })
+    const shown = await card.innerText()
+    check('typing waits for Run and shows the element, page and exact text', /Type into/.test(shown) && /“Message”/.test(shown) && /Team Room/.test(shown) && (await card.locator('[data-input-text]').innerText()) === 'Hello team' && /then Enter to send/.test(shown) && !(await logged()).length, shown.replace(/\s+/g, ' ').slice(0, 160))
+    check('no Always allow for page input', !(await card.getByRole('button', { name: /Always allow/ }).count()))
+    await panel.screenshot({ path: `${out}/13-input-confirm.png` })
+    await card.getByRole('button', { name: 'Run' }).click()
+    let reply = await waitForReply(panel, 0)
+    check('confirmed typing reaches a contenteditable composer and sends', JSON.stringify(await logged()) === '["Hello team"]' && /Done: typed into Message/.test(await reply.innerText()), JSON.stringify(await logged()))
+
+    await prompt.fill('Type "budget" into the search')
+    await prompt.press('Enter')
+    await card.waitFor({ timeout: 30000 })
+    await card.getByRole('button', { name: 'Run' }).click()
+    reply = await waitForReply(panel, 2)
+    check('typing reaches a field that listens like React', (await room.locator('#searched').innerText()) === 'budget' && (await room.locator('#search').inputValue()) === 'budget')
+
+    await prompt.fill('Click the clear history')
+    await prompt.press('Enter')
+    await card.waitFor({ timeout: 30000 })
+    await card.getByRole('button', { name: 'Decline' }).click()
+    reply = await waitForReply(panel, 4)
+    check('declined click does nothing', (await logged()).length === 1 && /Nothing was done/.test(await reply.innerText()))
+
+    await prompt.fill('Type "hunter2" into the password')
+    await prompt.press('Enter')
+    await card.waitFor({ timeout: 30000 })
+    await panel.waitForFunction(() => /never allowed/.test(document.querySelector('[data-input-confirm]')?.innerText ?? ''), null, { timeout: 5000 })
+    check('typing into a password field cannot be run', await card.getByRole('button', { name: 'Run' }).isDisabled() && (await room.locator('input[type=password]').inputValue()) === '')
+    await card.getByRole('button', { name: 'Decline' }).click()
+    await waitForReply(panel, 6)
+
+    // A click confirmed for one page is refused once the tab has moved on.
+    await prompt.fill('Click the clear history')
+    await prompt.press('Enter')
+    await card.waitFor({ timeout: 30000 })
+    await room.goto(`${origin}/room?moved`)
+    await card.getByRole('button', { name: 'Run' }).click()
+    reply = await waitForReply(panel, 8)
+    check('a confirmed click is refused after the tab navigates', /not the page you confirmed|no longer on the page|did not work/i.test(await reply.innerText()), (await reply.innerText()).replace(/\s+/g, ' ').slice(0, 120))
+    await room.close()
+  }
 
   // Message actions: copy your own message, edit and resend it, retry a response, branch from either.
   {

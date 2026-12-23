@@ -57,3 +57,19 @@ test('page permissions are per site, and per file for pages without an origin', 
   assert.notEqual(pageToolKey('file:///home/a.html', 'add'), pageToolKey('file:///home/b.html', 'add'))
   assert.equal(pageToolKey('file:///home/a.html#top', 'add'), 'page file:///home/a.html add')
 })
+
+test('page input actions are checked before the card and again before they run', async () => {
+  const { validateAction, samePage } = await import('../src/lib/input.ts')
+  const base = { tabId: 3, url: 'https://chat.example/room', ref: 2 }
+  assert.equal(validateAction({ ...base, action: 'click' }), null)
+  assert.equal(validateAction({ ...base, action: 'type', text: 'hello' }), null)
+  assert.equal(validateAction({ ...base, action: 'press', key: 'Enter' }), null)
+  assert.match(validateAction({ ...base, action: 'type' })!, /text is required/)
+  assert.match(validateAction({ ...base, action: 'type', text: 'x'.repeat(5001) })!, /too long/)
+  assert.match(validateAction({ ...base, action: 'press', key: 'F12' })!, /key must be one of/)
+  assert.match(validateAction({ ...base, action: 'drag' as never })!, /click, type or press/)
+  assert.match(validateAction({ ...base, ref: 0, action: 'click' })!, /ref is required/)
+  assert.match(validateAction({ tabId: 3, ref: 2, action: 'click' })!, /url is required/)
+  assert.equal(samePage('https://chat.example/room#m1', 'https://chat.example/room'), true)
+  assert.equal(samePage('https://chat.example/room?x', 'https://chat.example/room'), false)
+})

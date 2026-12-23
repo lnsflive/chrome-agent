@@ -62,7 +62,9 @@ export async function readTab(tabId: number, maxChars = 40000) {
   if (!canRead(tab.url ?? '')) throw new Error(`Chrome does not let extensions read ${tab.url}`)
   const [result] = await chrome.scripting.executeScript({ target: { tabId }, func: extractPage, args: [maxChars] })
   if (!result?.result) throw new Error('The page did not return any content')
-  return result.result
+  // Numbered controls and fields, for act_in_tab. Imported here to keep one read per page.
+  const { listElements } = await import('./input.ts')
+  return { tabId, ...result.result, elements: await listElements(tabId).catch(() => []) }
 }
 
 // captureVisibleTab can only capture the tab that is showing in its window, so switch to it
