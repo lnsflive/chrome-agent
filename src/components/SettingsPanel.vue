@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
-import { keys, listModels, loadModels, normalizeBaseUrl, removeMcpServer, removeProvider, saveKey, saveMcpServer, saveSettings, settings, type Provider } from '../lib/settings'
+import { reactive, ref, watch } from 'vue'
+import { keys, listModels, loadModels, normalizeBaseUrl, removeMcpServer, removeProvider, saveMcpServer, saveProvider, saveSettings, settings, type Provider } from '../lib/settings'
+import { forget, track } from '../lib/saves'
 import { listMcpTools, type McpServer } from '../lib/mcp'
 import { describeKey, revoke } from '../lib/permissions'
 
@@ -50,18 +51,24 @@ async function save() {
     baseUrl: normalizeBaseUrl(form.baseUrl),
     remember: form.remember
   }
-  const list = settings.value.providers.filter(p => p.id !== provider.id)
-  settings.value.providers = [...list, provider]
-  if (!settings.value.providerId) settings.value.providerId = provider.id
-  await saveKey(provider, form.key)
-  await saveSettings()
-  await loadModels(provider, true)
+  // A failed write keeps the editor open with what was typed. The editor's own Save is the retry: the
+  // banner lists the failure but does not replay this older edit later.
+  let saved: Provider | undefined
+  const ok = await track(providerSaveId(), { kind: 'credentials', label: provider.name, editor: true }, async () => {
+    saved = await saveProvider(provider, form.key)
+  })
+  if (!ok || !saved) return
   editing.value = false
+  await loadModels(saved, true).catch(e => {
+    if ((e as { cache?: boolean }).cache) track(`models:${saved!.id}`, { kind: 'models', label: `${saved!.name} model list` }, () => loadModels(saved!, true).then(() => {}))
+    else toast.add({ title: `${saved!.name}: could not list models`, description: 'Refresh the model list from the picker.', color: 'warning' })
+  })
 }
 
+const providerSaveId = () => `provider:${form.id || 'new'}`
+
 async function remove(p: Provider) {
-  await removeProvider(p.id)
-  editing.value = false
+  if (await track(`provider-remove:${p.id}`, { kind: 'settings', label: `Removing ${p.name}` }, () => removeProvider(p.id))) editing.value = false
 }
 
 // MCP servers: a Streamable HTTP URL and an optional bearer token, kept like a provider key.
@@ -106,19 +113,39 @@ async function saveMcp() {
     return
   }
   if (!(await testMcp(server))) return
-  await saveMcpServer(server, mcpForm.value.token)
-  mcpEditing.value = false
+  const token = mcpForm.value.token
+  const ok = await track(`mcp:${mcpForm.value.id || 'new'}`, { kind: 'credentials', label: server.name, editor: true }, async () => {
+    const saved = await saveMcpServer(server, token)
+    toolCounts.value = { ...toolCounts.value, [saved.id]: toolCounts.value[server.id] ?? 0 }
+  })
+  if (ok) mcpEditing.value = false
 }
 
 async function removeMcp() {
-  await removeMcpServer(mcpForm.value.id)
-  mcpEditing.value = false
+  const { id, name } = mcpForm.value
+  if (await track(`mcp-remove:${id}`, { kind: 'settings', label: `Removing ${name}` }, () => removeMcpServer(id))) mcpEditing.value = false
 }
 
+// Leaving an editor discards its unsaved edit, and with it the failure notice for that edit.
 function back() {
-  if (editing.value) editing.value = false
-  else if (mcpEditing.value) mcpEditing.value = false
+  if (editing.value) { forget(providerSaveId()); editing.value = false }
+  else if (mcpEditing.value) { forget(`mcp:${mcpForm.value.id || 'new'}`); mcpEditing.value = false }
   else emit('close')
+}
+
+// Custom instructions are edited as a local draft and saved from it, so a failed save never replaces
+// what is in the box; the draft follows the stored value until it is edited.
+const instructions = ref(settings.value.systemPrompt)
+let instructionsDirty = false
+watch(() => settings.value.systemPrompt, v => { if (!instructionsDirty) instructions.value = v })
+async function saveInstructions() {
+  if (instructions.value === settings.value.systemPrompt) { instructionsDirty = false; return }
+  const text = instructions.value
+  const ok = await track('instructions', { kind: 'settings', label: 'Custom instructions' }, async () => {
+    settings.value.systemPrompt = text
+    await saveSettings()
+  })
+  if (ok && instructions.value === text) instructionsDirty = false
 }
 </script>
 
@@ -186,13 +213,13 @@ function back() {
             <p class="truncate"><code>{{ describeKey(k).tool }}</code></p>
             <p class="text-xs text-muted truncate">{{ describeKey(k).kind }} · {{ describeKey(k).where }}</p>
           </div>
-          <UButton icon="i-lucide-x" color="neutral" variant="ghost" size="xs" :aria-label="`Stop allowing ${describeKey(k).tool}`" @click="revoke(k)" />
+          <UButton icon="i-lucide-x" color="neutral" variant="ghost" size="xs" :aria-label="`Stop allowing ${describeKey(k).tool}`" @click="track(`revoke:${k}`, { kind: 'settings', label: 'Allowed actions' }, () => revoke(k))" />
         </div>
       </section>
 
       <section class="space-y-2">
         <h2 class="text-sm font-medium">Custom instructions</h2>
-        <UTextarea v-model="settings.systemPrompt" :rows="4" autoresize class="w-full" placeholder="Added to every conversation, e.g. “Answer in Spanish.”" @blur="saveSettings()" />
+        <UTextarea v-model="instructions" :rows="4" autoresize class="w-full" placeholder="Added to every conversation, e.g. “Answer in Spanish.”" @update:model-value="instructionsDirty = true" @blur="saveInstructions" />
       </section>
     </div>
 

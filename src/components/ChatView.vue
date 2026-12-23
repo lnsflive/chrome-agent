@@ -9,6 +9,7 @@ import { allow, mcpToolKey, pageToolKey } from '../lib/permissions'
 import { keys, settings } from '../lib/settings'
 import type { TabInfo } from '../lib/tabs'
 import { loadDraft, saveChat, saveDraft } from '../lib/history'
+import { track, unsavedChats, unsavedDrafts } from '../lib/saves'
 import TabPicker from './TabPicker.vue'
 import ModelPicker from './ModelPicker.vue'
 import PermissionPicker from './PermissionPicker.vue'
@@ -20,8 +21,13 @@ const emit = defineEmits<{ saved: [], branch: [messages: UIMessage[], draft: str
 
 
 const input = ref('')
-// A normal chat keeps what you typed: restored when the chat opens, saved as you type.
-if (!props.temporary) loadDraft(props.chatId).then(text => { if (!input.value) input.value = text })
+// A normal chat keeps what you typed: restored when the chat opens, saved as you type. A draft whose
+// save failed is still in memory and wins over the stored one.
+if (!props.temporary) {
+  const unsaved = unsavedDrafts.get(props.chatId)
+  if (unsaved !== undefined) input.value = unsaved
+  else loadDraft(props.chatId).then(text => { if (!input.value) input.value = text })
+}
 // The prompt sizes itself by measuring its text. Measured while hidden (behind Settings) or while the
 // panel is still opening, it has no width, so one line reads as many and the box sticks at its
 // tallest. Measure again whenever its width changes: shown again, panel opened or resized.
@@ -45,11 +51,24 @@ const resized = new ResizeObserver(([entry]) => {
 onMounted(() => { const el = prompt.value?.textareaRef; if (el) resized.observe(el) })
 onUnmounted(() => resized.disconnect())
 let draftTimer: ReturnType<typeof setTimeout> | undefined
+// Bound to this chat's id when typed, so a save that fires late never lands on another chat.
+function persistDraft(id: string, text: string) {
+  unsavedDrafts.set(id, text)
+  return track(`draft:${id}`, { kind: 'draft', label: 'Draft', chatId: id }, async () => {
+    await saveDraft(id, unsavedDrafts.get(id) ?? text)
+    unsavedDrafts.delete(id)
+  })
+}
+let pendingDraft: (() => void) | null = null
 watch(input, text => {
   if (props.temporary) return
   clearTimeout(draftTimer)
-  draftTimer = setTimeout(() => saveDraft(props.chatId, text), 250)
+  const id = props.chatId
+  pendingDraft = () => { pendingDraft = null; persistDraft(id, text) }
+  draftTimer = setTimeout(() => pendingDraft?.(), 250)
 })
+// Switching chats or closing Settings unmounts nothing else, but a chat switch does: write the draft now.
+onUnmounted(() => { clearTimeout(draftTimer); pendingDraft?.() })
 const attached = ref<TabInfo[]>([])
 
 const provider = computed(() => settings.value.providers.find(p => p.id === settings.value.providerId))
@@ -63,7 +82,7 @@ const chat = shallowRef<Chat<UIMessage>>()
 function makeChat() {
   chat.value = new Chat({
     id: props.chatId,
-    messages: props.initialMessages,
+    messages: unsavedChats.get(props.chatId) ?? props.initialMessages,
     // A fresh transport per send, so a model or provider switch applies to the next message.
     transport: {
       sendMessages: opts => createTransport(() => ({
@@ -79,13 +98,40 @@ function makeChat() {
     sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
     onFinish: async () => {
       if (props.temporary) return
-      await saveChat(props.chatId, chat.value!.messages, settings.value.model ?? undefined)
-      emit('saved')
+      await persist()
     }
   })
 }
 makeChat()
 watch(() => props.chatId, makeChat)
+
+// Save as soon as the SDK has the user's message in its state, not when send() is called: the SDK
+// first awaits file preparation (send) or clearing its queue (edit and resend), so the messages are
+// not updated yet when sendMessage() returns. Watching the user messages catches the new question and
+// an edited replacement the moment they land, without waiting for the reply, and without saving on
+// every streamed token. The reply is saved again when it finishes (onFinish).
+const textOf = (m: UIMessage) => m.parts.filter(isTextUIPart).map(p => p.text).join('\n\n')
+const userTurns = computed(() => chat.value!.messages.filter(m => m.role === 'user').map(m => `${m.id}\u0000${textOf(m)}`).join('\u0001'))
+watch(userTurns, (now, before) => {
+  if (props.temporary || now === before || !now) return
+  persist()
+})
+
+// A failed write (storage full, disk full) must not lose the chat. Its messages stay in memory, so
+// switching chats or opening Settings keeps them, and the app shows the failure with Retry; the
+// latest messages are what a retry writes. Temporary chats never get here.
+async function persist() {
+  const id = props.chatId
+  const model = settings.value.model ?? undefined
+  unsavedChats.set(id, [...chat.value!.messages])
+  const ok = await track(`chat:${id}`, { kind: 'chat', label: 'Chat', chatId: id }, async () => {
+    const messages = unsavedChats.get(id)
+    if (!messages) return
+    await saveChat(id, messages, model)
+    if (unsavedChats.get(id) === messages) unsavedChats.delete(id)
+  })
+  if (ok) emit('saved')
+}
 
 // For the header's export button: the messages on screen, and how many there are.
 // The scroll-to-end button shows when you are more than 100px from the end, like the library's.
@@ -118,9 +164,8 @@ function send(text = input.value) {
   if (!text.trim() || !ready.value) return
   sending = [...attached.value]
   const tabs = sending.map(({ id, title, url, favIconUrl }) => ({ id, title, url, favIconUrl }))
+  // Saved as soon as the question is in the chat (see userTurns), before the reply finishes.
   chat.value!.sendMessage({ text: text.trim(), metadata: tabs.length ? { tabs } : undefined })
-  // Saved at once, so closing the panel before the reply finishes keeps the question.
-  if (!props.temporary) saveChat(props.chatId, chat.value!.messages, settings.value.model ?? undefined).then(() => emit('saved'))
   input.value = ''
   attached.value = []
 }
@@ -250,14 +295,15 @@ const answer = (id: string, approved: boolean) =>
 
 // "Always allow": remember this tool here, then run this call.
 async function alwaysAllow(id: string, key: string) {
-  await allow(key)
+  // Remembered before this call continues, so the next call already skips the card. Runs this call
+  // either way; only remembering it for next time can fail.
+  await track(`allow:${key}`, { kind: 'settings', label: 'Always allow' }, () => allow(key))
   answer(id, true)
 }
 
 // Copy shows "Copied" with a check for two seconds, so it is clear the copy happened.
 const copiedId = ref<string | null>(null)
 let copiedTimer: ReturnType<typeof setTimeout> | undefined
-const textOf = (m: UIMessage) => m.parts.filter(isTextUIPart).map(p => p.text).join('\n\n')
 async function copy(m: UIMessage) {
   await navigator.clipboard.writeText(textOf(m))
   copiedId.value = m.id
@@ -280,9 +326,8 @@ async function saveEdit(m: UIMessage) {
   editingId.value = null
   sending = attachedOf(m)
   const tabs = sending.map(({ id, title, url, favIconUrl }) => ({ id, title, url, favIconUrl }))
-  const replaced = chat.value!.sendMessage({ text, messageId: m.id, metadata: tabs.length ? { tabs } : undefined })
-  if (!props.temporary) saveChat(props.chatId, chat.value!.messages, settings.value.model ?? undefined).then(() => emit('saved'))
-  await replaced
+  // The replacement is saved as soon as it is in the chat (see userTurns), before the reply.
+  await chat.value!.sendMessage({ text, messageId: m.id, metadata: tabs.length ? { tabs } : undefined })
 }
 
 // Branch: a new chat with this one's messages. From a response, up to and including it; from one of
@@ -301,7 +346,7 @@ const retry = (m: UIMessage) => chat.value!.regenerate({ messageId: m.id })
 </script>
 
 <template>
-  <div class="flex flex-col flex-1 min-h-0" :data-chat-status="status">
+  <div class="flex flex-col flex-1 min-h-0" :data-chat-status="status" :data-chat-id="temporary ? undefined : chatId">
     <div v-if="!messages.length" class="flex-1 flex flex-col justify-center gap-4 px-4">
       <div v-if="temporary" class="space-y-1 text-center" data-temporary-chat>
         <h2 class="text-lg font-semibold">Temporary chat</h2>

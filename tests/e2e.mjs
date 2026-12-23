@@ -79,9 +79,31 @@ async function waitForReply(panel, sentCount) {
   if (status === 'error') throw new Error('chat error: ' + await panel.locator('[role="alert"]').innerText().catch(() => '?'))
   return panel.locator('article').last()
 }
+// What storage holds, read the way the app reads it (one key per record, tombstones win). Runs in
+// the service worker. Tests read through this, not the raw keys.
+const READ_STORE = async () => {
+  const all = await chrome.storage.local.get(null)
+  const sess = await chrome.storage.session.get(null)
+  const deleted = new Set(Object.keys(all).filter(k => k.startsWith('deleted:')).map(k => k.slice(8)))
+  const chats = Object.keys(all).filter(k => k.startsWith('meta:')).map(k => k.slice(5))
+    .filter(id => !deleted.has(id) && all[`chat:${id}:${all[`meta:${id}`].rev}`])
+    .map(id => { const m = all[`meta:${id}`]; return { id, title: all[`title:${id}`] ?? m.title, renamed: `title:${id}` in all, pinned: `pin:${id}` in all, count: all[`chat:${id}:${m.rev}`].messages.length, draft: all[`draft:${id}`] } })
+  const pick = p => Object.keys(all).filter(k => k.startsWith(p)).map(k => [k.slice(p.length), all[k]])
+  return {
+    chats, deleted: [...deleted], openChat: all.openChat,
+    providers: pick('provider:').map(([, v]) => v), mcpServers: pick('mcp:').map(([, v]) => v),
+    allowedTools: pick('allow:').map(([k]) => k), permissionMode: all['pref:permissionMode'],
+    localCreds: pick('cred:').map(([k]) => k), sessionCreds: Object.keys(sess).filter(k => k.startsWith('cred:')).map(k => k.slice(5)),
+    modelCaches: Object.keys(all).filter(k => k.startsWith('models:')).map(k => k.slice(7)),
+    leftovers: Object.keys(all).filter(k => /^(chat|meta|title|pin|draft):/.test(k) && deleted.has(k.split(':')[1])),
+    raw: Object.keys(all)
+  }
+}
+let sw
+const readStore = () => sw.evaluate(READ_STORE)
 const check = (name, ok, detail = '') => { results.push({ name, ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ' — ' + detail : ''}`) }
 try {
-  const sw = ctx.serviceWorkers()[0] ?? await ctx.waitForEvent('serviceworker')
+  sw = ctx.serviceWorkers()[0] ?? await ctx.waitForEvent('serviceworker')
   const id = new URL(sw.url()).host
 
   const invoice = await ctx.newPage(); await invoice.goto(`${origin}/invoice`)
@@ -109,10 +131,9 @@ try {
   await panel.getByText('Test gateway').first().waitFor()
   const keyShown = await panel.locator(`text=${key.slice(-8)}`).count()
   check('provider saved, key not displayed', keyShown === 0)
-  const stored = await sw.evaluate(async () => {
-    const l = await chrome.storage.local.get(null); return { hasKey: Object.keys(l.keys ?? {}).length, providers: l.settings?.providers?.length, modelCaches: Object.keys(l).filter(k => k.startsWith('models:')).length }
-  })
-  check('key in chrome.storage.local, models cached', stored.hasKey === 1 && stored.providers === 1 && stored.modelCaches === 1, JSON.stringify(stored))
+  const store0 = await readStore()
+  const stored = { hasKey: store0.localCreds.length, providers: store0.providers.length, modelCaches: store0.modelCaches.length }
+  check('key in chrome.storage.local, models cached', stored.hasKey === 1 && stored.providers === 1 && stored.modelCaches === 1 && store0.localCreds[0] === store0.providers[0].id && store0.modelCaches[0] === store0.providers[0].id, JSON.stringify(stored))
   await panel.screenshot({ path: `${out}/03-settings-saved.png`, timeout: 5000 }).catch(() => {})
 
   // An MCP server: a wrong token is refused, the right one lists its tools.
@@ -146,7 +167,7 @@ try {
   await panel.screenshot({ path: `${out}/03c-permission-mode.png`, timeout: 5000 }).catch(() => {})
   await panel.keyboard.press('Escape')
   await setMode('Manual')
-  check('Manual is saved', (await sw.evaluate(async () => (await chrome.storage.local.get('settings')).settings.permissionMode)) === 'manual')
+  check('Manual is saved', (await readStore()).permissionMode === 'manual')
 
   for (const [i, model] of models.entries()) {
     if (i > 0) await panel.locator('header').getByRole('button', { name: 'New chat', exact: true }).click()
@@ -344,7 +365,10 @@ try {
     const allowed = await panel.locator('[data-allowed-tools]').innerText()
     await panel.screenshot({ path: `${out}/11-always-allowed.png`, timeout: 5000 }).catch(() => {})
     await panel.getByRole('button', { name: 'Stop allowing add_to_cart' }).click()
-    const after = await sw.evaluate(async () => (await chrome.storage.local.get('settings')).settings.allowedTools)
+    // The removal is a queued write: wait for storage to show it (bounded), then check exactly.
+    await panel.locator('[data-allowed-tools]').getByText('add_to_cart').waitFor({ state: 'detached', timeout: 5000 }).catch(() => {})
+    for (let i = 0; i < 100 && (await readStore()).allowedTools.some(k => /add_to_cart/.test(k)); i++) await panel.waitForTimeout(50)
+    const after = (await readStore()).allowedTools
     const gone = await panel2.locator('[data-allowed-tools]').getByText('add_to_cart').waitFor({ state: 'detached', timeout: 5000 }).then(() => true, () => false)
     check('removal reaches the panel in another window', gone)
     await panel2.close()
@@ -352,7 +376,7 @@ try {
     await panel.getByRole('button', { name: 'Back' }).click()
   }
 
-  const chats = await sw.evaluate(async () => (await chrome.storage.local.get('chats')).chats?.length ?? 0)
+  const chats = (await readStore()).chats.length
   check('chats saved to history', chats === models.length + 3, `${chats} saved`)
 
   // Acting on a page: every click, type and key press waits for Run and shows the exact text.
@@ -508,12 +532,8 @@ try {
     await waitForReply(panel, 0)
     const after = await panel.locator('article').evaluateAll(a => a.map(x => x.innerText))
     check('edited message is resent and what came after is gone', after.length === 2 && /What tabs do I have open/.test(after[0]) && /tabs open/.test(after[1]), JSON.stringify(after.map(t => t.slice(0, 40))))
-    const stored = await sw.evaluate(async () => {
-      const { chats } = await chrome.storage.local.get('chats')
-      // An unrenamed chat is named after its first message, so the edit renamed it.
-      const id = chats.find(c => c.title === 'What tabs do I have open?' && !c.renamed)?.id
-      return id ? (await chrome.storage.local.get(`chat:${id}`))[`chat:${id}`].length : -1
-    })
+    // An unrenamed chat is named after its first message, so the edit renamed it.
+    const stored = (await readStore()).chats.find(c => c.title === 'What tabs do I have open?' && !c.renamed)?.count ?? -1
     check('the edited chat is saved without the erased messages', stored === 2, String(stored))
 
     // Cancel leaves the message as it was.
@@ -606,7 +626,7 @@ try {
     await reopened.getByRole('menuitem', { name: 'Delete' }).click()
     await reopened.locator('[data-confirm-delete]').click()
     await reopened.waitForFunction(([t, n]) => [...document.querySelectorAll('[data-recents] li')].filter(li => li.innerText.trim() === t).length === n - 1, [victim, keptCount])
-    const stored = await sw.evaluate(async () => (await chrome.storage.local.get('chats')).chats.map(c => c.title))
+    const stored = (await readStore()).chats.map(c => c.title)
     check('delete asks first, then removes the chat', keptCount >= 1 && stored.filter(t => t === victim).length === keptCount - 1, victim)
 
     // "New chat in Pinned": the next chat started there is pinned once it is saved.
@@ -615,7 +635,7 @@ try {
     await reopened.getByPlaceholder(/Ask about/).fill('How hot is the oven?')
     await reopened.getByPlaceholder(/Ask about/).press('Enter')
     await waitForReply(reopened, 0)
-    const pins = await sw.evaluate(async () => (await chrome.storage.local.get('chats')).chats.filter(c => c.pinned).map(c => c.title))
+    const pins = (await readStore()).chats.filter(c => c.pinned).map(c => c.title)
     check('New chat in Pinned is pinned when saved', pins.includes('How hot is the oven?') && pins.includes('Shopping notes'), JSON.stringify(pins))
 
     // The prompt sizes itself again once the panel has a width (it loads before Chrome gives it one).
@@ -649,13 +669,13 @@ try {
     await panel.getByRole('button', { name: 'Temporary chat' }).click()
     await panel.locator('[data-temporary-chat]').waitFor()
     check('going temporary clears the message box', (await panel.getByPlaceholder(/Ask about/).inputValue()) === '')
-    const before = await sw.evaluate(async () => (await chrome.storage.local.get('chats')).chats.length)
+    const before = (await readStore()).chats.length
     const prompt = panel.getByPlaceholder(/Ask about/)
     await prompt.fill('How long does the cake bake?')
     await prompt.press('Enter')
     const temp = await waitForReply(panel, 0)
-    const saved = await sw.evaluate(async () => (await chrome.storage.local.get(null)))
-    check('temporary chat answers but is not saved', /38/.test(await temp.innerText()) && saved.chats.length === before && !Object.keys(saved).some(k => k.startsWith('draft:') && saved[k] !== 'half-typed question'), `${saved.chats.length} saved`)
+    const saved = await readStore()
+    check('temporary chat answers but is not saved', /38/.test(await temp.innerText()) && saved.chats.length === before && !saved.chats.some(c => c.draft && c.draft !== 'half-typed question'), `${saved.chats.length} saved`)
     await panel.screenshot({ path: `${out}/12-temporary.png`, timeout: 5000 }).catch(() => {})
     // Reopening the panel never lands in a temporary chat.
     const fresh = await ctx.newPage()

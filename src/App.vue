@@ -5,7 +5,9 @@ import ChatView from './components/ChatView.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import ChatRow from './components/ChatRow.vue'
 import { loadSettings, loaded, settings } from './lib/settings'
-import { branchChat, chatToJson, chatToMarkdown, deleteChat, fileName, lastOpen, listChats, loadChat, pinChat, pinWhenSaved, rememberOpen, renameChat, type ChatSummary } from './lib/history'
+import { branchChat, chatToJson, chatToMarkdown, deleteChat, fileName, lastOpen, listChats, loadChat, pinChat, pinWhenSaved, rememberOpen, renameChat, titleFrom, type ChatSummary } from './lib/history'
+import { forget, track, unsavedChats, unsavedDrafts } from './lib/saves'
+import SaveFailures from './components/SaveFailures.vue'
 
 const view = ref<'chat' | 'settings'>('chat')
 const chatId = ref<string>(crypto.randomUUID())
@@ -15,7 +17,14 @@ const chats = ref<ChatSummary[]>([])
 const historyOpen = ref(false)
 const ready = ref(false)
 
-const refreshHistory = async () => { chats.value = await listChats() }
+// Chats whose save is failing are listed too, from memory, so you can still get back to them.
+const refreshHistory = async () => {
+  const stored = await listChats()
+  const extra = [...unsavedChats.entries()]
+    .filter(([id, messages]) => messages.length && !stored.some(c => c.id === id))
+    .map(([id, messages]) => ({ id, title: titleFrom(messages), updatedAt: Date.now(), unsaved: true }))
+  chats.value = [...extra, ...stored.map(c => unsavedChats.has(c.id) ? { ...c, unsaved: true } : c)]
+}
 
 // Closing and reopening the panel comes back to the chat that was open.
 onMounted(async () => {
@@ -23,9 +32,9 @@ onMounted(async () => {
   await refreshHistory()
   const last = await lastOpen()
   if (last) {
-    initial.value = await loadChat(last)
+    initial.value = await load(last)
     chatId.value = last
-  } else rememberOpen(chatId.value)
+  } else remember(chatId.value)
   ready.value = true
   if (!settings.value.providers.length) view.value = 'settings'
 })
@@ -37,9 +46,16 @@ function newChat(asTemporary = false, pinned = false) {
   view.value = 'chat'
   historyOpen.value = false
   // A new normal chat is remembered at once, so a message typed in it comes back too.
-  if (!asTemporary) rememberOpen(chatId.value)
-  pinWhenSaved(pinned ? chatId.value : null)
+  if (!asTemporary) remember(chatId.value)
+  const id = chatId.value
+  track('pending-pin', { kind: 'chats', label: 'Pin for the new chat' }, () => pinWhenSaved(pinned ? id : null))
 }
+
+// Which chat to reopen with the panel. Failing that only means the panel opens on another chat.
+const remember = (id: string) => track('open-chat', { kind: 'chats', label: 'Open chat' }, () => rememberOpen(id))
+
+// A chat whose save failed is still in memory: open that copy, not the older stored one.
+const load = async (id: string) => unsavedChats.get(id) ?? await loadChat(id)
 
 // The incognito button. Going temporary starts an empty chat that is never saved; coming back
 // returns to the normal chat you left, with its messages and what you had typed.
@@ -53,25 +69,27 @@ async function toggleTemporary() {
   const back = leftChat
   leftChat = null
   if (!back) return newChat()
-  initial.value = await loadChat(back)
+  initial.value = await load(back)
   chatId.value = back
   temporary.value = false
   view.value = 'chat'
 }
 
 async function openChat(id: string) {
-  initial.value = await loadChat(id)
+  initial.value = await load(id)
   chatId.value = id
   temporary.value = false
   historyOpen.value = false
   view.value = 'chat'
-  rememberOpen(id)
+  remember(id)
 }
 
 // Branch: open the new chat made from this one's messages. A temporary chat branches into a saved one.
 async function onBranch(messages: UIMessage[], draft: string) {
   const from = current.value?.title ?? (temporary.value ? 'Temporary chat' : 'New chat')
-  const id = await branchChat(messages, from, settings.value.model ?? undefined, draft)
+  let id: string | undefined
+  await track('branch', { kind: 'chats', label: `Branch of ${from}` }, async () => { id = await branchChat(messages, from, settings.value.model ?? undefined, draft) })
+  if (!id) return
   await refreshHistory()
   await openChat(id)
 }
@@ -100,10 +118,18 @@ async function onSaved() {
   await refreshHistory()
 }
 
+// The cleanup is part of the tracked write, so a delete retried from the banner finishes the same way.
+// Only once it is deleted: nothing of it is retried later, even a save that failed before. If the
+// delete fails, its unsaved messages, draft and retries stay, and the chat stays open.
 async function removeChat(id: string) {
-  await deleteChat(id)
+  await track(`delete:${id}`, { kind: 'chats', label: 'Deleting a chat' }, async () => {
+    await deleteChat(id)
+    for (const k of [`chat:${id}`, `draft:${id}`]) forget(k)
+    unsavedChats.delete(id)
+    unsavedDrafts.delete(id)
+    if (id === chatId.value) newChat()
+  })
   await refreshHistory()
-  if (id === chatId.value) newChat()
 }
 
 // Rename happens in place: in the sidebar row, or in the title at the top.
@@ -116,12 +142,13 @@ async function startRename(c: ChatSummary) {
   document.querySelector<HTMLInputElement>('input[data-rename-input]')?.select()
 }
 async function finishRename() {
-  if (renaming.value) await renameChat(renaming.value, renameText.value)
+  const id = renaming.value, text = renameText.value
   renaming.value = null
+  if (id) await track(`rename:${id}`, { kind: 'chats', label: 'Rename' }, () => renameChat(id, text))
   await refreshHistory()
 }
 async function togglePin(c: ChatSummary) {
-  await pinChat(c.id, !c.pinned)
+  await track(`pin:${c.id}`, { kind: 'chats', label: c.pinned ? 'Unpin' : 'Pin' }, () => pinChat(c.id, !c.pinned))
   await refreshHistory()
 }
 
@@ -154,6 +181,7 @@ const deleteOpen = computed({ get: () => !!deleting.value, set: v => { if (!v) d
 <template>
   <UApp :toaster="{ position: 'top-center' }">
     <div v-if="loaded && ready" class="h-dvh flex flex-col bg-default">
+      <SaveFailures :chat-id="temporary ? null : chatId" @export="exportChat('json')" @retried="refreshHistory" />
       <SettingsPanel v-if="view === 'settings'" @close="view = 'chat'" />
       <!-- The chat stays mounted while Settings is open, so a reply keeps streaming and nothing is lost. -->
       <div v-show="view === 'chat'" class="flex flex-col flex-1 min-h-0">

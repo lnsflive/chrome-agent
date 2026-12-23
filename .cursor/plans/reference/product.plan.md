@@ -77,15 +77,23 @@ The picker next to the model (`src/components/PermissionPicker.vue`) is stored a
 
 ## Storage
 
-- `chrome.storage.local`: `settings`, `chats` (index), `chat:<id>`, `draft:<id>`, `openChat`,
-  `pendingPin`, `models:<provider>`, `keys` (remembered keys and tokens).
-- `chrome.storage.session`: keys and tokens not remembered.
-- Screenshots are stripped before saving. At `f6bde7b` there is no encryption or quota handling. See
-  [../storage-and-vault.plan.md](../storage-and-vault.plan.md).
+- One key per record in `chrome.storage.local` (`src/lib/store.ts`): chat pointers and immutable
+  revisions, title, pin, draft and tombstone per chat; each setting, provider, MCP server and
+  Always allow; credentials in local storage when remembered and session storage otherwise.
+  Legacy installs are migrated once, restart-safe.
+- Panels write concurrently without a lock; each queues its own writes (`src/lib/saves.ts`). A
+  conversation two panels both changed is kept as a "from another window" chat. Deleted chats stay
+  deleted in every panel.
+- Failed writes show in a persistent banner with Retry; unsaved chats stay in memory and are
+  listed as Not saved. `unlimitedStorage` removes the 10 MB cap. Screenshots are stripped before
+  saving. Minimum Chrome 116 (a fallback covers `getKeys`). Details:
+  [../storage-and-vault/storage.plan.md](../storage-and-vault/storage.plan.md).
 
 ## Verification and deploy
 
-- `pnpm test` (unit) and `pnpm e2e` (Playwright, mock provider, sample pages).
+- `pnpm test` (unit, including storage over an in-memory `chrome.storage`), `pnpm e2e`
+  (Playwright, mock provider, sample pages) and `node tests/e2e-storage.mjs` (save failures and
+  two panels in the real UI).
 - `node scripts/capture-readme.mjs` after `pnpm build` regenerates README screenshots.
 - Deploy: see the README's Deploy section. The repository is public: no internal hosts, LAN
   addresses or local paths in it.

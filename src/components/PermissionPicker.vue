@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { saveSettings, settings } from '../lib/settings'
+import { track } from '../lib/saves'
 
 // Auto (the default) runs actions on its own and pauses on anything that sends, deletes, pays and
 // the like. Manual asks before every action that can change a page or a service. Full access never
@@ -15,7 +16,7 @@ const mode = computed(() => settings.value.permissionMode ?? 'auto')
 
 async function choose(m: keyof typeof MODES) {
   settings.value.permissionMode = m
-  await saveSettings()
+  await track('permission-mode', { kind: 'settings', label: 'Permission mode' }, saveSettings)
 }
 
 const items = computed(() => [

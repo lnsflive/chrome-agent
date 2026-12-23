@@ -115,10 +115,20 @@ function sse(res, chunks) {
   res.writeHead(200, { 'content-type': 'text/event-stream', 'access-control-allow-origin': '*' })
   let i = 0
   const tick = () => {
+    // A held reply sends its first chunk, then waits until the test releases it (see hold()).
+    if (i === 1 && held) { held.waiting.push(tick); return }
     if (i < chunks.length) { res.write(`data: ${JSON.stringify(chunks[i++])}\n\n`); setTimeout(tick, 25) }
     else { res.write('data: [DONE]\n\n'); res.end() }
   }
   tick()
+}
+
+// Tests hold replies open to check what happens before a reply finishes.
+let held = null
+export const replies = {
+  hold() { held = { waiting: [] } },
+  waiting: () => held?.waiting.length ?? 0,
+  release() { const w = held?.waiting ?? []; held = null; for (const f of w) f() }
 }
 
 const chunk = (model, delta, finish = null) => ({ id: 'mock', object: 'chat.completion.chunk', created: 0, model, choices: [{ index: 0, delta, finish_reason: finish }] })

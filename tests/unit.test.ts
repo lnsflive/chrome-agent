@@ -92,3 +92,41 @@ test('auto mode pauses on sending, deleting and paying', async () => {
   assert.match(inputRisk({ action: 'click', element: { name: 'Go', tag: 'input', type: 'submit' } })!, /submits/)
   assert.match(inputRisk({ action: 'click', element: null })!, /could not be checked/)
 })
+
+test('save failures: only capacity errors read as storage full', async () => {
+  const { storageFull } = await import('../src/lib/saves.ts')
+  assert.equal(storageFull(new Error('QUOTA_BYTES quota exceeded')), true)
+  assert.equal(storageFull('QuotaExceededError'), true)
+  assert.equal(storageFull(new Error('IO error: No space left on device')), true)
+  assert.equal(storageFull(new Error('IO error: disk read-only')), false)
+  assert.equal(storageFull(new Error('Extension context invalidated')), false)
+})
+
+test('save failures: only the latest write of a record decides its warning', async () => {
+  const { failures, track } = await import('../src/lib/saves.ts')
+  let release!: () => void
+  const slowFail = track('chat:a', { kind: 'chat', label: 'Chat' }, () => new Promise((_, no) => { release = () => no(new Error('quota')) }))
+  await track('chat:a', { kind: 'chat', label: 'Chat' }, async () => {})
+  release()
+  await slowFail
+  assert.equal(failures.has('chat:a'), false, 'an older failing write must not raise a warning after a newer success')
+  let broken = true
+  await track('draft:a', { kind: 'draft', label: 'Draft' }, async () => { if (broken) throw new Error('quota') })
+  await track('chat:a', { kind: 'chat', label: 'Chat' }, async () => {})
+  assert.equal(failures.has('draft:a'), true, 'a chat save must not clear a draft warning')
+  assert.equal(await failures.get('draft:a')!.retry(), false, 'retry while still failing keeps the warning')
+  assert.equal(failures.has('draft:a'), true)
+  broken = false
+  assert.equal(await failures.get('draft:a')!.retry(), true)
+  assert.equal(failures.has('draft:a'), false)
+})
+
+test('save queue runs writes in order and survives a failing one', async () => {
+  const { exclusive } = await import('../src/lib/saves.ts')
+  const order: number[] = []
+  const a = exclusive(async () => { await new Promise(r => setTimeout(r, 20)); order.push(1) })
+  const b = exclusive(async () => { order.push(2); throw new Error('x') }).catch(() => {})
+  const c = exclusive(async () => { order.push(3) })
+  await Promise.all([a, b, c])
+  assert.deepEqual(order, [1, 2, 3])
+})

@@ -2,6 +2,7 @@
 // confirm card remembers one tool on one MCP server (by URL) or one page action on one site
 // (by origin). A server can also be set to allow all of its tools. Read-only tools never ask.
 import { saveSettings, settings, type Settings } from './settings.ts'
+import { getAll } from './store.ts'
 
 export function mcpToolKey(serverUrl: string, tool: string) {
   return `mcp ${serverUrl} ${tool}`
@@ -28,11 +29,15 @@ export const isAllowed = (key: string) => (settings.value.allowedTools ?? []).in
 
 // What decides whether to skip a confirm card reads storage, not this panel's copy, so a
 // permission removed in another window's panel is respected here at once.
-export async function storedSettings() {
-  return ((await chrome.storage.local.get('settings')).settings ?? {}) as Partial<Settings>
+export async function storedSettings(): Promise<Partial<Settings>> {
+  const prefs = await getAll<unknown>('pref:')
+  return {
+    permissionMode: prefs.get('permissionMode') as Settings['permissionMode'] | undefined,
+    mcpServers: [...(await getAll<Settings['mcpServers'][number]>('mcp:')).values()]
+  }
 }
 export async function isStillAllowed(key: string) {
-  return ((await storedSettings()).allowedTools ?? []).includes(key)
+  return !!(await chrome.storage.local.get(`allow:${key}`))[`allow:${key}`]
 }
 
 // Auto mode: an action runs on its own unless it looks unsafe, and then it pauses for Run with the

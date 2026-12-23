@@ -12,4 +12,5 @@ overview: "Ideas, risks and follow-ups for Chrome Agent that came up and were no
 | S-003 | 2026-12-23 | Fixtures through MCP: seed or reset test data before a flow. | Works today if such an MCP server exists; may need a documented pattern. | S-002 |
 | S-004 | 2026-12-23 | Optional `chrome.debugger` input for pages that require trusted events, drag and drop, or file upload. | Simulated DOM events do not reach those; the debugger banner is the cost. | User need on a specific site |
 | S-005 | 2026-12-23 | Auto's risk check is a word list; a harmless-named destructive control runs without asking. | Known limit of Auto, documented in the README. | Evidence of a real miss |
-| S-006 | 2026-12-23 | Move chat history to IndexedDB if search or very large histories are needed. | `chrome.storage.local` reads whole keys; no indexing. | `unlimited-storage` landing, then a real need |
+| S-006 | 2026-12-23 | Move chat history to IndexedDB if search or very large histories are needed. | `chrome.storage.local` reads whole keys; no indexing. | A real need for search or large histories |
+| S-007 | 2026-12-23 | Listing reads every key (and each chat with more than one revision) to resolve revisions and leftovers. | Fine at hundreds of chats; on Chrome before 130 the `getKeys` fallback reads all values on each listing. | Evidence of slow listing |

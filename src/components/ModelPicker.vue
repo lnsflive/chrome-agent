@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { loadModels, models, saveSettings, settings } from '../lib/settings'
+import { track } from '../lib/saves'
 
 const toast = useToast()
 const open = ref(false)
@@ -12,7 +13,8 @@ async function discover(refresh = false) {
     try {
       await loadModels(p, refresh)
     } catch (e) {
-      if (refresh) toast.add({ title: `${p.name}: could not list models`, description: (e as Error).message, color: 'error' })
+      if ((e as { cache?: boolean }).cache) track(`models:${p.id}`, { kind: 'models', label: `${p.name} model list` }, () => loadModels(p, true).then(() => {}))
+      else if (refresh) toast.add({ title: `${p.name}: could not list models`, description: (e as Error).message, color: 'error' })
     }
   }
   refreshing.value = false
@@ -41,7 +43,7 @@ function select(item: { value?: unknown } | object) {
   const [providerId, ...rest] = item.value.split('::')
   settings.value.providerId = providerId!
   settings.value.model = rest.join('::')
-  saveSettings()
+  track('model', { kind: 'settings', label: 'Chosen model' }, saveSettings)
   open.value = false
 }
 </script>

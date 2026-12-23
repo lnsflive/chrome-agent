@@ -3,14 +3,14 @@ name: "Storage, vault and passphrase lock"
 overview: "Make save failures recoverable, move Settings into the sidebar, add a profile-wide vault for page input and offer optional encryption at rest."
 todos:
   - id: unlimited-storage
-    content: "Verify the unlimitedStorage permission in the source manifest and packaged extension."
-    status: in_progress
+    content: "Add unlimitedStorage to the source manifest and packaged extension."
+    status: completed
   - id: save-failure-toast
-    content: "Handle chat, draft, settings and credential write failures with accurate feedback, retry and preservation of unsaved work."
-    status: in_progress
+    content: "Handle chat, draft, settings and credential write failures with a persistent banner, retry and preservation of unsaved work."
+    status: completed
   - id: save-failure-e2e
-    content: "Complete the interrupted mock save test and cover persistent failures, recovery and reopening."
-    status: in_progress
+    content: "Cover persistent and one-shot failures, recovery, reopening, two panels and migration in unit and browser tests."
+    status: completed
   - id: settings-in-sidebar
     content: "Move Settings into the fixed sidebar footer and implement the index, section navigation and existing editors from the Settings design."
     status: pending
@@ -66,38 +66,26 @@ the bottom of the chat sidebar. Users can recover from save failures and choose 
 
 ## Current state
 
-2026-12-23 on `main`, implementation baseline `f6bde7b`. The uncommitted manifest adds
-`unlimitedStorage`, ChatView catches chat and draft errors, and `tests/e2e.mjs` injects one
-chat write failure. The run was interrupted. No passing E2E result is assumed. This review
-inspected the diff and validated plan files only. Resume at `unlimited-storage`, preserving
-all three edits, then finish the storage slice before changing navigation.
+2026-12-23 on `main`, committed locally, not pushed. Storage is done: per-record layout,
+migration, the save failure banner and recovery. Verification: `pnpm test` 33 pass,
+`node tests/e2e-storage.mjs` 39 pass, `pnpm e2e` 78 pass. Next todo: `settings-in-sidebar`.
 
-Read the [product baseline](reference/product.plan.md), [Settings design and wireframes](storage-and-vault/settings.plan.md)
-and [deferred suggestions](reference/suggestions.plan.md). Work in YAML order. Implement and
+Read the [product baseline](reference/product.plan.md), [storage design and results](storage-and-vault/storage.plan.md),
+[Settings design and wireframes](storage-and-vault/settings.plan.md) and
+[deferred suggestions](reference/suggestions.plan.md). Work in YAML order. Implement and
 verify each slice together. Show Vault and Passphrase rows when their screens work. Do not
 ship dead links or enable secret filling without redaction.
 
 ## Storage and recovery
 
-- Keep per-chat records and the index in `src/lib/history.ts`. Unlimited storage does not
-  guarantee successful writes. Handle rejected writes and removals, including drafts cleared
-  after sending, branch, rename, pin, delete, open chat, permissions and provider or MCP saves.
-  Distinguish failed model cache refresh from a failed settings save.
-- Identify the affected item and cause with a safe message. For capacity errors suggest exporting
-  before deleting old chats. Export alone frees no space. Avoid raw exception text containing data.
-  Deduplicate by operation and record. Clear only after that record's latest write succeeds.
-  A chat save must never clear a failed draft warning or vice versa.
-- Retain unsaved messages and edits in memory, offer Retry, and allow export of visible messages.
-  Preserve them on Settings trips and chat switches. Explain that closing the panel can lose
-  unsaved changes. Keep temporary chats entirely out of persistence and retry queues.
-  Bind delayed saves to their original chat. Serialize overlapping writes so late retries cannot
-  overwrite newer edits, resurrect deleted chats or drop another panel's index changes.
-- Keep failed settings edits retryable. Roll back optimistic state and failed own-write markers.
-  Never pair a new endpoint with an old credential on partial failure. Test failures in both
-  storage areas. Confirm the old configuration still works or show a recoverable error.
-- Test one-shot and sustained failures separately. Hold the retry until the toast is observed,
-  restore the mock in finally, verify saved content after reopening and check draft-only recovery.
-  Exercise the Settings and chat-switch paths, a non-quota failure and an unrelated successful save.
+Chats, settings and credentials are stored one key per record, so panels write at the same time
+without a lock, and each panel queues its own writes. Revisions are immutable and resolved when
+chats are listed; tombstones decide deletion. Failed saves show in a persistent banner with Retry,
+and unsaved work stays in memory. The layout, the decisions behind it and what was verified are in
+[storage-and-vault/storage.plan.md](storage-and-vault/storage.plan.md).
+
+New stored data in later slices (vault entries, encrypted records) follows the same rules: one key
+per record, tombstones or explicit removal, and tracked writes reported through the banner.
 
 ## Settings
 

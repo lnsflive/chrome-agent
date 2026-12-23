@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "description": "Chat with your own model about the tabs you have open. Bring your own API key or gateway.",
   "minimum_chrome_version": "116",
-  "permissions": ["sidePanel", "storage", "tabs", "scripting", "activeTab"],
+  "permissions": ["sidePanel", "storage", "unlimitedStorage", "tabs", "scripting", "activeTab"],
   "host_permissions": ["<all_urls>"],
   "background": { "service_worker": "background.js", "type": "module" },
   "side_panel": { "default_path": "sidepanel.html" },

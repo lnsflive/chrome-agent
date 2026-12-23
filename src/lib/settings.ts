@@ -1,5 +1,7 @@
 import { ref, toRaw } from 'vue'
 import { forgetMcpConnections, type McpServer } from './mcp.ts'
+import { exclusive } from './saves.ts'
+import { area, getAll, keysWith, migrate, session } from './store.ts'
 
 // Providers are any OpenAI-compatible endpoint: a LiteLLM-style gateway, api.openai.com, etc.
 // Like magnet-to-qbit, a remembered key lives in chrome.storage.local (this Chrome profile);
@@ -30,102 +32,158 @@ export const settings = ref<Settings>({ ...DEFAULTS })
 export const keys = ref<Record<string, string>>({})
 export const loaded = ref(false)
 
-export async function loadSettings() {
-  const local = await chrome.storage.local.get(['settings', 'keys'])
-  const session = await chrome.storage.session.get('keys')
-  settings.value = { ...DEFAULTS, ...(local.settings ?? {}) }
-  keys.value = { ...(local.keys ?? {}), ...(session.keys ?? {}) }
-  loaded.value = true
+// Stored one key per field and per item (store.ts), so two panels changing different things never
+// overwrite each other. Every panel reloads from storage when any of these keys change.
+const PREFS = ['providerId', 'model', 'systemPrompt', 'permissionMode'] as const
+
+async function readStored(): Promise<{ value: Settings, creds: Record<string, string> }> {
+  const prefs = await getAll<unknown>('pref:')
+  const providers = [...(await getAll<Provider>('provider:')).values()]
+  const mcpServers = [...(await getAll<McpServer>('mcp:')).values()]
+  const allowedTools = (await keysWith('allow:')).map(k => k.slice(6))
+  const value: Settings = { ...DEFAULTS, providers, mcpServers, allowedTools }
+  for (const f of PREFS) if (prefs.has(f)) (value as any)[f] = prefs.get(f)
+  // Remembered first, then session, so an unremembered (newer) key wins if both exist mid-change.
+  const creds = Object.fromEntries([...(await getAll<string>('cred:')), ...(await getAll<string>('cred:', session()))])
+  return { value, creds }
 }
 
-// Keep every open panel (one per window) in step: when another panel saves, take its
-// permissions and MCP servers, so a removed permission is not saved back from a stale copy.
-// This panel's own writes are recognised and skipped: their change events can arrive late.
-const ownWrites: string[] = []
-// Storage may hand back keys in another order, so compare with sorted keys.
-const canonical = (v: unknown): string => JSON.stringify(v, (_k, x) =>
-  x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b))) : x)
-// Keys and tokens live in local and session storage; re-read both so a server's URL and its
-// token always change together.
-async function readKeys() {
-  const local = await chrome.storage.local.get('keys')
-  const session = await chrome.storage.session.get('keys')
-  return { ...(local.keys ?? {}), ...(session.keys ?? {}) } as Record<string, string>
+// The order items were added in, so the lists do not jump around on reload.
+const byOrder = <T extends { id: string }>(list: T[], before: T[]) =>
+  [...list].sort((a, b) => (before.findIndex(x => x.id === a.id) + 1 || 1e9) - (before.findIndex(x => x.id === b.id) + 1 || 1e9))
+
+export async function loadSettings() {
+  await migrate()
+  await reload()
+  loaded.value = true
 }
+async function reload() {
+  const { value, creds } = await readStored()
+  value.providers = byOrder(value.providers, settings.value.providers)
+  value.mcpServers = byOrder(value.mcpServers, settings.value.mcpServers)
+  settings.value = value
+  keys.value = creds
+}
+
+const watched = /^(pref|provider|mcp|allow|cred):/
 if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
-  chrome.storage.onChanged.addListener(async (changes, area) => {
-    if (!loaded.value) return
-    if (changes.keys && (area === 'local' || area === 'session')) {
-      keys.value = await readKeys()
-      forgetMcpConnections()
-    }
-    const next = changes.settings?.newValue as Partial<Settings> | undefined
-    if (area !== 'local' || !next) return
-    const i = ownWrites.indexOf(canonical(next))
-    if (i >= 0) { ownWrites.splice(0, i + 1); return }
-    settings.value.allowedTools = next.allowedTools ?? []
-    settings.value.permissionMode = next.permissionMode ?? 'auto'
-    if (next.mcpServers) {
-      // Take the matching tokens first, then the servers, and drop open sessions.
-      keys.value = await readKeys()
-      settings.value.mcpServers = next.mcpServers
-      forgetMcpConnections()
-    }
+  chrome.storage.onChanged.addListener(changes => {
+    if (!loaded.value || !Object.keys(changes).some(k => watched.test(k))) return
+    if (Object.keys(changes).some(k => /^(mcp|cred):/.test(k))) forgetMcpConnections()
+    reload()
   })
 }
 
-export async function saveSettings() {
-  const value = structuredClone(toRaw(settings.value))
-  ownWrites.push(canonical(value))
-  if (ownWrites.length > 20) ownWrites.shift()
-  await chrome.storage.local.set({ settings: value })
-}
-
-// Provider API keys and MCP server tokens share one store, keyed by their (random) id.
-export async function saveKey(provider: { id: string, remember: boolean }, key: string) {
-  keys.value = { ...keys.value, [provider.id]: key }
-  const local: Record<string, string> = ((await chrome.storage.local.get('keys')).keys ?? {}) as Record<string, string>
-  const session: Record<string, string> = ((await chrome.storage.session.get('keys')).keys ?? {}) as Record<string, string>
-  delete local[provider.id]
-  delete session[provider.id]
-  if (key) (provider.remember ? local : session)[provider.id] = key
-  await chrome.storage.local.set({ keys: local })
-  await chrome.storage.session.set({ keys: session })
-}
-
-export async function removeProvider(id: string) {
-  settings.value.providers = settings.value.providers.filter(p => p.id !== id)
-  if (settings.value.providerId === id) {
-    settings.value.providerId = settings.value.providers[0]?.id ?? null
-    settings.value.model = null
+// Write what differs between the in-memory settings and storage: changed fields and items set,
+// removed items deleted. On failure the in-memory copy is reloaded, so the panel never shows a
+// change that was not kept. Callers report the failure.
+export const saveSettings = () => exclusive(writeSettings)
+async function writeSettings() {
+  const want = structuredClone(toRaw(settings.value))
+  const { value: have } = await readStored()
+  const set: Record<string, unknown> = {}
+  const remove: string[] = []
+  for (const f of PREFS) if (JSON.stringify(want[f]) !== JSON.stringify(have[f])) set[`pref:${f}`] = want[f]
+  const items = <T extends { id: string }>(prefix: string, w: T[], h: T[]) => {
+    for (const x of w) if (JSON.stringify(x) !== JSON.stringify(h.find(y => y.id === x.id))) set[`${prefix}${x.id}`] = x
+    for (const y of h) if (!w.some(x => x.id === y.id)) remove.push(`${prefix}${y.id}`)
   }
-  await chrome.storage.local.remove(`models:${id}`)
-  await forgetKey(id)
-  await saveSettings()
-}
-
-export async function saveMcpServer(server: McpServer, token: string) {
-  settings.value.mcpServers = [...settings.value.mcpServers.filter(s => s.id !== server.id), server]
-  await saveKey(server, token)
-  await saveSettings()
-  forgetMcpConnections()
-}
-
-export async function removeMcpServer(id: string) {
-  settings.value.mcpServers = settings.value.mcpServers.filter(s => s.id !== id)
-  await forgetKey(id)
-  await saveSettings()
-  forgetMcpConnections()
-}
-
-async function forgetKey(id: string) {
-  const { [id]: _, ...rest } = keys.value
-  keys.value = rest
-  for (const area of [chrome.storage.local, chrome.storage.session]) {
-    const stored: Record<string, string> = ((await area.get('keys')).keys ?? {}) as Record<string, string>
-    delete stored[id]
-    await area.set({ keys: stored })
+  items('provider:', want.providers, have.providers)
+  items('mcp:', want.mcpServers, have.mcpServers)
+  for (const k of want.allowedTools) if (!have.allowedTools.includes(k)) set[`allow:${k}`] = 1
+  for (const k of have.allowedTools) if (!want.allowedTools.includes(k)) remove.push(`allow:${k}`)
+  try {
+    if (Object.keys(set).length) await area().set(set)
+    if (remove.length) await area().remove(remove)
+  } catch (e) {
+    await reload().catch(() => {})
+    throw e
   }
+}
+
+// Provider API keys and MCP server tokens: one key per credential, in local storage when remembered
+// and session storage otherwise, never in both.
+async function writeKey(id: string, remember: boolean, key: string) {
+  const [into, other] = remember ? [area(), session()] : [session(), area()]
+  if (key) await into.set({ [`cred:${id}`]: key })
+  await other.remove(`cred:${id}`)
+  if (!key) await into.remove(`cred:${id}`)
+}
+async function dropKey(id: string) {
+  await area().remove(`cred:${id}`)
+  await session().remove(`cred:${id}`)
+}
+
+// Save a provider or MCP server with its key or token, under a fresh id: key first, then the item
+// that points at it. If either write fails, storage still pairs the old endpoint with its old key
+// (the new key is removed again). Only after both succeed are the old item's key and cache removed.
+// A cleanup that fails afterwards leaves an orphan key nothing points at, never a wrong pairing.
+async function saveWithKey<T extends { id: string, remember: boolean }>(item: T, key: string, apply: (next: T, oldId: string) => void) {
+  return exclusive(async () => {
+    const oldId = item.id
+    const next = { ...item, id: crypto.randomUUID() }
+    try {
+      await writeKey(next.id, next.remember, key)
+    } catch (e) {
+      await dropKey(next.id).catch(() => {})
+      throw e
+    }
+    apply(next, oldId)
+    try {
+      await writeSettings()
+    } catch (e) {
+      await dropKey(next.id).catch(() => {})
+      throw e
+    }
+    keys.value = { ...Object.fromEntries(Object.entries(keys.value).filter(([k]) => k !== oldId)), [next.id]: key }
+    if (oldId) {
+      await dropKey(oldId).catch(() => {})
+      await area().remove(`models:${oldId}`).catch(() => {})
+      const { [oldId]: _, ...rest } = models.value
+      models.value = rest
+    }
+    return next
+  })
+}
+
+export function saveProvider(provider: Provider, key: string) {
+  return saveWithKey(provider, key, (next, oldId) => {
+    settings.value.providers = [...settings.value.providers.filter(p => p.id !== oldId), next]
+    if (!settings.value.providerId || settings.value.providerId === oldId) settings.value.providerId = next.id
+  })
+}
+
+export function saveMcpServer(server: McpServer, token: string) {
+  return saveWithKey(server, token, (next, oldId) => {
+    settings.value.mcpServers = [...settings.value.mcpServers.filter(s => s.id !== oldId), next]
+  }).finally(forgetMcpConnections)
+}
+
+// Removal writes the settings first, so a failure leaves the item and its key in place; the key and
+// model cache are then cleaned up best-effort.
+export function removeProvider(id: string) {
+  return exclusive(async () => {
+    settings.value.providers = settings.value.providers.filter(p => p.id !== id)
+    if (settings.value.providerId === id) {
+      settings.value.providerId = settings.value.providers[0]?.id ?? null
+      settings.value.model = null
+    }
+    await writeSettings()
+    const { [id]: _, ...rest } = keys.value
+    keys.value = rest
+    await dropKey(id).catch(() => {})
+    await area().remove(`models:${id}`).catch(() => {})
+  })
+}
+
+export function removeMcpServer(id: string) {
+  return exclusive(async () => {
+    settings.value.mcpServers = settings.value.mcpServers.filter(s => s.id !== id)
+    await writeSettings()
+    const { [id]: _, ...rest } = keys.value
+    keys.value = rest
+    await dropKey(id).catch(() => {})
+  }).finally(forgetMcpConnections)
 }
 
 export function normalizeBaseUrl(url: string) {
@@ -174,6 +232,8 @@ export async function loadModels(provider: Provider, refresh = false) {
   }
   const list = await listModels(provider.baseUrl, keys.value[provider.id] ?? '')
   models.value = { ...models.value, [provider.id]: list }
-  await chrome.storage.local.set({ [cacheKey]: list })
+  // The list is usable even if caching it fails; that is reported as a cache failure, not a
+  // settings failure, and the next refresh tries again.
+  await chrome.storage.local.set({ [cacheKey]: list }).catch(e => { throw Object.assign(new Error('cache'), { cache: true, cause: e }) })
   return list
 }
