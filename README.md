@@ -68,7 +68,7 @@ It can also use the tools of MCP servers you add, such as your own services.
   messages up to that point; branching from your message puts it in the prompt to change.
 - **Export.** The download button saves the open chat as Markdown (messages and the tools each
   answer used) or JSON (every message as saved, for scripts or a backup).
-- **Temporary chats.** The glasses button starts a chat that is never saved and is gone when you
+- **Temporary chats.** The hat-and-glasses button starts a chat that is never saved and is gone when you
   leave it; switching back returns you to the chat you were in.
 - **Attach any tab.** **@** opens a searchable list of open tabs. Attached tabs show as chips on
   the message and stay available to later turns, so follow-ups can refer back to them.

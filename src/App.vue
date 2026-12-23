@@ -189,7 +189,7 @@ const deleteOpen = computed({ get: () => !!deleting.value, set: v => { if (!v) d
 
           <UTooltip :text="temporary ? 'Leave temporary chat' : 'Temporary chat'">
             <UButton
-              :icon="temporary ? 'i-lucide-hat-glasses' : 'i-lucide-glasses'"
+              icon="i-lucide-hat-glasses"
               :color="temporary ? 'primary' : 'neutral'"
               :variant="temporary ? 'soft' : 'ghost'"
               size="sm"
