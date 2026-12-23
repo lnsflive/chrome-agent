@@ -17,6 +17,7 @@ export interface McpTool {
   description: string
   inputSchema: unknown
   readOnly: boolean
+  destructive?: boolean
 }
 
 interface Connection { sessionId?: string, protocol: string }
@@ -107,7 +108,7 @@ export async function listMcpTools(server: McpServer, token: string, refresh = f
   do {
     const page = await request(server, token, 'tools/list', cursor ? { cursor } : {})
     for (const t of (page.tools ?? []) as Array<Record<string, any>>)
-      tools.push({ name: String(t.name), description: String(t.description ?? ''), inputSchema: t.inputSchema ?? { type: 'object', properties: {} }, readOnly: t.annotations?.readOnlyHint === true })
+      tools.push({ name: String(t.name), description: String(t.description ?? ''), inputSchema: t.inputSchema ?? { type: 'object', properties: {} }, readOnly: t.annotations?.readOnlyHint === true, destructive: t.annotations?.destructiveHint === true })
     cursor = page.nextCursor
   } while (cursor)
   toolCache.set(key, tools)

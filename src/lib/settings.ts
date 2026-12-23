@@ -19,9 +19,12 @@ export interface Settings {
   mcpServers: McpServer[]
   // Actions the user chose "Always allow" for; see permissions.ts.
   allowedTools: string[]
+  // auto: actions run on their own and pause only when one looks unsafe; manual: every action
+  // that can change something waits for Run. See permissions.ts.
+  permissionMode: 'auto' | 'manual'
 }
 
-const DEFAULTS: Settings = { providers: [], providerId: null, model: null, systemPrompt: '', mcpServers: [], allowedTools: [] }
+const DEFAULTS: Settings = { providers: [], providerId: null, model: null, systemPrompt: '', mcpServers: [], allowedTools: [], permissionMode: 'auto' }
 
 export const settings = ref<Settings>({ ...DEFAULTS })
 export const keys = ref<Record<string, string>>({})
@@ -61,6 +64,7 @@ if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
     const i = ownWrites.indexOf(canonical(next))
     if (i >= 0) { ownWrites.splice(0, i + 1); return }
     settings.value.allowedTools = next.allowedTools ?? []
+    settings.value.permissionMode = next.permissionMode ?? 'auto'
     if (next.mcpServers) {
       // Take the matching tokens first, then the servers, and drop open sessions.
       keys.value = await readKeys()

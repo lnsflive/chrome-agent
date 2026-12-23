@@ -35,6 +35,36 @@ export async function isStillAllowed(key: string) {
   return ((await storedSettings()).allowedTools ?? []).includes(key)
 }
 
+// Auto mode: an action runs on its own unless it looks unsafe, and then it pauses for Run with the
+// reason. Unsafe means it sends or submits something, or its name says it deletes, pays, buys,
+// publishes, signs out or similar. Password and payment fields are refused in either mode.
+const RISKY = /\b(delete|remove|erase|destroy|drop|clear|reset|wipe|purge|send|submit|post|publish|share|reply|pay|buy|purchase|order|checkout|check out|transfer|donate|subscribe|unsubscribe|confirm|approve|accept|sign out|log ?out|sign up|register|cancel|close account|deactivate|merge|deploy|revoke|ban|kick)\b/i
+const words = (s: string) => s.replace(/[_\-.]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2')
+export function riskyName(name: string) {
+  return RISKY.exec(words(name))?.[0]?.toLowerCase() ?? null
+}
+
+export interface InputRisk { action: 'click' | 'type' | 'press', key?: string, submit?: boolean, element?: { name: string, tag: string, type?: string } | null }
+export function inputRisk(a: InputRisk): string | null {
+  if (a.action === 'type' && a.submit) return 'it presses Enter to send what it typed'
+  if (a.action === 'press' && a.key === 'Enter') return 'Enter can send or submit'
+  if (!a.element) return a.action === 'type' ? null : 'the element could not be checked'
+  if (a.action === 'click' && (a.element.type === 'submit' || a.element.type === 'image')) return 'it submits a form'
+  const word = a.action === 'type' ? null : riskyName(a.element.name)
+  return word ? `the element says “${word}”` : null
+}
+
+// Tools that declare themselves destructive, or whose name sounds like it, pause in auto mode.
+export function toolRisk(name: string, annotations?: { destructiveHint?: unknown } | null): string | null {
+  if (annotations?.destructiveHint === true) return 'the tool says it is destructive'
+  const word = riskyName(name)
+  return word ? `its name says “${word}”` : null
+}
+
+export async function permissionMode() {
+  return (await storedSettings()).permissionMode ?? 'auto'
+}
+
 export async function allow(key: string) {
   if (isAllowed(key)) return
   settings.value.allowedTools = [...(settings.value.allowedTools ?? []), key]

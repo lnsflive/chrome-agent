@@ -80,11 +80,19 @@ It can also use the tools of MCP servers you add, such as your own services.
   action is refused. Actions from same-origin iframes are named by frame, and the card says which
   iframe will run. WebMCP is an origin trial: on other sites enable
   `chrome://flags/#enable-webmcp-testing`, otherwise every page reports that it offers no actions.
+- **Permission mode.** The picker next to the model sets how actions are approved. **Auto** (the
+  default) runs clicks, typing, page actions and MCP tools on its own, and pauses with a card that
+  says why when something looks unsafe: typing and then pressing Enter, pressing Enter, clicking a
+  submit button or a control named like delete, clear, send, pay, buy, publish or sign out, a tool
+  that says it is destructive or is named that way, or an element it could not check. **Manual**
+  asks before every action that can change something. Read-only tools never ask, and password and
+  payment fields are refused in both modes.
 - **Click and type.** When a page offers no WebMCP action, the model can click a control, type
   into a field (inputs, React-style fields, contenteditable composers like chat apps), pick an
   option, or press a key such as Enter. Reading a tab lists its visible controls by number, and
-  the model names one by that number. Every action shows a card with the element, the tab, its
-  address and the exact text, and runs only after **Run**. It has no **Always allow**. If the tab
+  the model names one by that number. When an action asks (always in Manual, when it looks unsafe
+  in Auto), the card shows the element, the tab, its address and the exact text, and it runs only
+  after **Run**. There is no **Always allow** for these. If the tab
   has moved to another page by then, it is refused. Password, payment and one-time-code fields
   are never typed into. Input is sent as DOM events, so a few pages that require real keyboard or
   mouse input, canvas apps, drag and drop, file uploads and cross-site iframes are out of reach.
@@ -217,7 +225,9 @@ that Settings lists and removes allowed actions, and that **Copy** copies the re
 chat room it checks that typing waits for **Run** and shows the element, page and exact text,
 offers no **Always allow**, sends a message through a contenteditable composer with Enter, types
 into a field that listens for input events, does nothing after **Decline**, cannot run on a
-password field, and is refused once the tab has navigated. The shop page uses Chrome's API when it is enabled and a
+password field, and is refused once the tab has navigated. The permission mode defaults to Auto and is saved; in
+Auto, typing runs without a card, while sending, a button named Clear and similar pause with the
+reason, and a non-destructive MCP tool runs at once. The rest of the run uses Manual. The shop page uses Chrome's API when it is enabled and a
 stand-in with the same shape otherwise. It also checks model discovery, that the key is stored but never
 displayed, and that chats are saved. Set `CA_CHROME` to choose the browser binary. Screenshots
 from the run are written to `.probe/`.

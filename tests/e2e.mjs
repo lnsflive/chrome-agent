@@ -96,7 +96,7 @@ try {
 
   // First run opens settings.
   await panel.getByText('Providers').waitFor()
-  await panel.screenshot({ path: `${out}/01-settings-empty.png` })
+  await panel.screenshot({ path: `${out}/01-settings-empty.png`, timeout: 5000 }).catch(() => {})
   check('first run shows settings', true)
 
   await panel.getByRole('button', { name: 'Add', exact: true }).click()
@@ -104,7 +104,7 @@ try {
   await panel.getByPlaceholder('My gateway').fill('Test gateway')
   await panel.getByPlaceholder('https://api.openai.com/v1').fill(baseUrl)
   await panel.getByPlaceholder('sk-…').fill(key)
-  await panel.screenshot({ path: `${out}/02-provider-form.png` })
+  await panel.screenshot({ path: `${out}/02-provider-form.png`, timeout: 5000 }).catch(() => {})
   await panel.getByRole('button', { name: 'Save' }).click()
   await panel.getByText('Test gateway').first().waitFor()
   const keyShown = await panel.locator(`text=${key.slice(-8)}`).count()
@@ -113,7 +113,7 @@ try {
     const l = await chrome.storage.local.get(null); return { hasKey: Object.keys(l.keys ?? {}).length, providers: l.settings?.providers?.length, modelCaches: Object.keys(l).filter(k => k.startsWith('models:')).length }
   })
   check('key in chrome.storage.local, models cached', stored.hasKey === 1 && stored.providers === 1 && stored.modelCaches === 1, JSON.stringify(stored))
-  await panel.screenshot({ path: `${out}/03-settings-saved.png` })
+  await panel.screenshot({ path: `${out}/03-settings-saved.png`, timeout: 5000 }).catch(() => {})
 
   // An MCP server: a wrong token is refused, the right one lists its tools.
   await panel.getByRole('button', { name: 'Add MCP server' }).click()
@@ -127,10 +127,26 @@ try {
   await panel.getByRole('button', { name: 'Save' }).click()
   await panel.getByText('2 tools', { exact: true }).waitFor()
   check('MCP server saved with its tools', (await panel.getByText(mcp.url).count()) === 1)
-  await panel.screenshot({ path: `${out}/03b-mcp-saved.png` })
+  await panel.screenshot({ path: `${out}/03b-mcp-saved.png`, timeout: 5000 }).catch(() => {})
 
   await panel.getByRole('button', { name: 'Back' }).click()
   await panel.getByText('What can I help with?').waitFor()
+
+  // Permission mode defaults to Auto. The confirm-card checks below run in Manual; Auto is checked
+  // on its own at the end.
+  const modeButton = panel.getByRole('button', { name: 'Permission mode' })
+  const setMode = async (label) => {
+    await modeButton.click()
+    await panel.getByRole('menuitemcheckbox', { name: new RegExp(label) }).click()
+    await panel.keyboard.press('Escape')
+    await panel.waitForFunction(m => document.querySelector('[data-permission-mode]')?.getAttribute('data-permission-mode') === m, label.toLowerCase())
+  }
+  check('permission mode defaults to Auto', (await modeButton.getAttribute('data-permission-mode')) === 'auto' && /Auto/.test(await modeButton.innerText()))
+  await modeButton.click()
+  await panel.screenshot({ path: `${out}/03c-permission-mode.png`, timeout: 5000 }).catch(() => {})
+  await panel.keyboard.press('Escape')
+  await setMode('Manual')
+  check('Manual is saved', (await sw.evaluate(async () => (await chrome.storage.local.get('settings')).settings.permissionMode)) === 'manual')
 
   for (const [i, model] of models.entries()) {
     if (i > 0) await panel.locator('header').getByRole('button', { name: 'New chat', exact: true }).click()
@@ -139,7 +155,7 @@ try {
     await panel.getByRole('button', { name: i === 0 ? 'Choose model' : models[i - 1] }).click()
     const count = await panel.getByText(/models discovered/).textContent()
     if (i === 0) {
-      await panel.screenshot({ path: `${out}/04-model-picker.png` })
+      await panel.screenshot({ path: `${out}/04-model-picker.png`, timeout: 5000 }).catch(() => {})
       check('models discovered', /\d+ models discovered/.test(count) && !count.startsWith('0'), count)
       const embed = await panel.getByRole('option', { name: /embedding/i }).count()
       check('embedding models filtered out', embed === 0)
@@ -160,7 +176,7 @@ try {
     await panel.getByRole('option', { name: /Invoice 7731/ }).click()
     await panel.keyboard.press('Escape')
     await prompt.fill('For the attached invoice: what is the total due, and what word is in the big colored box and what color is it? Take a screenshot to check the color.')
-    await panel.screenshot({ path: `${out}/05-${i}-attached.png` })
+    await panel.screenshot({ path: `${out}/05-${i}-attached.png`, timeout: 5000 }).catch(() => {})
     await prompt.press('Enter')
     reply = await waitForReply(panel, 2)
     answer = await reply.innerText()
@@ -169,7 +185,7 @@ try {
     const shot = tools.some(t => /screenshot/i.test(t))
     check(`[${model}] ${mock ? 'took screenshot' : 'sees screenshot'}`, shot && (mock || (/PAID/i.test(answer) && /(purple|magenta|fuchsia|pink|violet)/i.test(answer))), tools.join(' | ').slice(0, 120))
     const active = await sw.evaluate(async () => (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0]?.title)
-    await panel.screenshot({ path: `${out}/06-${i}-answer.png` })
+    await panel.screenshot({ path: `${out}/06-${i}-answer.png`, timeout: 5000 }).catch(() => {})
     check(`[${model}] active tab restored after screenshot`, active !== 'Invoice 7731', String(active))
     const chips = await panel.locator('article').nth(-2).locator('text=Invoice 7731').count()
     const leaked = await panel.locator('article').nth(-2).innerText()
@@ -195,12 +211,12 @@ try {
     await confirm.waitFor({ timeout: 30000 })
     const card = await confirm.innerText()
     check('page action waits for confirmation', /add_to_cart/.test(card) && /Fruit Shop/.test(card) && /lemons/.test(card) && (await shop.evaluate(() => cart.length)) === 0, card.replace(/\s+/g, ' ').slice(0, 140))
-    await panel.screenshot({ path: `${out}/08-page-action-confirm.png` })
+    await panel.screenshot({ path: `${out}/08-page-action-confirm.png`, timeout: 5000 }).catch(() => {})
     await confirm.getByRole('button', { name: 'Run' }).click()
     let reply = await waitForReply(panel, 0)
     let answer = await reply.innerText()
     check('confirmed page action runs', (await shop.evaluate(() => cart.length)) === 3 && /3 items/.test(answer), answer.replace(/\s+/g, ' ').slice(0, 140))
-    await panel.screenshot({ path: `${out}/09-page-action-done.png` })
+    await panel.screenshot({ path: `${out}/09-page-action-done.png`, timeout: 5000 }).catch(() => {})
 
     await prompt.fill('Add 2 pears to my cart')
     await prompt.press('Enter')
@@ -267,7 +283,7 @@ try {
     await confirm.waitFor({ timeout: 30000 })
     const card = await confirm.innerText()
     check('MCP tool that writes waits for confirmation', /add_note/.test(card) && /notes/.test(card) && /buy lemons/.test(card) && mcp.notes.length === 1, card.replace(/\s+/g, ' ').slice(0, 140))
-    await panel.screenshot({ path: `${out}/10-mcp-confirm.png` })
+    await panel.screenshot({ path: `${out}/10-mcp-confirm.png`, timeout: 5000 }).catch(() => {})
     await confirm.getByRole('button', { name: 'Run' }).click()
     reply = await waitForReply(panel, 2)
     answer = await reply.innerText()
@@ -326,7 +342,7 @@ try {
     await panel2.locator('[data-allowed-tools]').getByText('add_to_cart').waitFor()
     await panel.getByRole('button', { name: 'Settings' }).click()
     const allowed = await panel.locator('[data-allowed-tools]').innerText()
-    await panel.screenshot({ path: `${out}/11-always-allowed.png` })
+    await panel.screenshot({ path: `${out}/11-always-allowed.png`, timeout: 5000 }).catch(() => {})
     await panel.getByRole('button', { name: 'Stop allowing add_to_cart' }).click()
     const after = await sw.evaluate(async () => (await chrome.storage.local.get('settings')).settings.allowedTools)
     const gone = await panel2.locator('[data-allowed-tools]').getByText('add_to_cart').waitFor({ state: 'detached', timeout: 5000 }).then(() => true, () => false)
@@ -354,7 +370,7 @@ try {
     const shown = await card.innerText()
     check('typing waits for Run and shows the element, page and exact text', /Type into/.test(shown) && /“Message”/.test(shown) && /Team Room/.test(shown) && (await card.locator('[data-input-text]').innerText()) === 'Hello team' && /then Enter to send/.test(shown) && !(await logged()).length, shown.replace(/\s+/g, ' ').slice(0, 160))
     check('no Always allow for page input', !(await card.getByRole('button', { name: /Always allow/ }).count()))
-    await panel.screenshot({ path: `${out}/13-input-confirm.png` })
+    await panel.screenshot({ path: `${out}/13-input-confirm.png`, timeout: 5000 }).catch(() => {})
     await card.getByRole('button', { name: 'Run' }).click()
     let reply = await waitForReply(panel, 0)
     check('confirmed typing reaches a contenteditable composer and sends', JSON.stringify(await logged()) === '["Hello team"]' && /Done: typed into Message/.test(await reply.innerText()), JSON.stringify(await logged()))
@@ -390,6 +406,49 @@ try {
     reply = await waitForReply(panel, 8)
     check('a confirmed click is refused after the tab navigates', /not the page you confirmed|no longer on the page|did not work/i.test(await reply.innerText()), (await reply.innerText()).replace(/\s+/g, ' ').slice(0, 120))
     await room.close()
+  }
+
+  // Auto: plain typing and clicks run on their own; sending, risky-sounding controls and destructive
+  // tools pause with the reason. Then back to Manual for the rest.
+  {
+    await setMode('Auto')
+    const room = await ctx.newPage(); await room.goto(`${origin}/room`)
+    await room.bringToFront()
+    await panel.locator('header').getByRole('button', { name: 'New chat', exact: true }).click()
+    const prompt = panel.getByPlaceholder(/Ask about/)
+    const card = panel.locator('[data-input-confirm]')
+    const logged = () => room.evaluate(() => document.querySelectorAll('#log li').length)
+
+    await prompt.fill('Type "lemons" into the search')
+    await prompt.press('Enter')
+    let reply = await waitForReply(panel, 0)
+    check('Auto types into a field without asking', (await room.locator('#searched').innerText()) === 'lemons' && !(await card.count()) && /Done/.test(await reply.innerText()))
+
+    await prompt.fill('Type "Hi all" into the message and send')
+    await prompt.press('Enter')
+    await card.waitFor({ timeout: 30000 })
+    const why = await card.locator('[data-paused-reason]').innerText()
+    check('Auto pauses before sending, and says why', /Paused in Auto because it presses Enter/.test(why) && (await logged()) === 0, why)
+    await card.getByRole('button', { name: 'Run' }).click()
+    reply = await waitForReply(panel, 2)
+    check('the paused send runs after Run', (await logged()) === 1)
+
+    await prompt.fill('Click the clear history')
+    await prompt.press('Enter')
+    await card.waitFor({ timeout: 30000 })
+    const clearWhy = await card.locator('[data-paused-reason]').innerText()
+    check('Auto pauses on a risky-sounding button', /“clear”/.test(clearWhy) && (await logged()) === 1, clearWhy)
+    await card.getByRole('button', { name: 'Decline' }).click()
+    await waitForReply(panel, 4)
+    check('declining the paused click does nothing', (await logged()) === 1)
+
+    const before = mcp.notes.length
+    await prompt.fill('Add a note: feed the cat')
+    await prompt.press('Enter')
+    reply = await waitForReply(panel, 6)
+    check('Auto runs a non-destructive MCP tool without asking', mcp.notes.length === before + 1 && !(await panel.locator('[data-mcp-confirm]').count()), (await reply.innerText()).slice(0, 80))
+    await room.close()
+    await setMode('Manual')
   }
 
   // Message actions: copy your own message, edit and resend it, retry a response, branch from either.

@@ -11,6 +11,7 @@ import type { TabInfo } from '../lib/tabs'
 import { loadDraft, saveChat, saveDraft } from '../lib/history'
 import TabPicker from './TabPicker.vue'
 import ModelPicker from './ModelPicker.vue'
+import PermissionPicker from './PermissionPicker.vue'
 import ChatMarkdown from './ChatMarkdown.vue'
 
 // A temporary chat is never saved: it is gone when you start another chat or close the panel.
@@ -184,6 +185,7 @@ function pendingAction(part: ToolPart) {
   }
   return {
     id: part.approval.id,
+    why: part.approval.requestReason,
     name: input.name ?? '?',
     tab: tabId !== undefined ? tabTitles.value[tabId] : 'unknown tab',
     url: input.url ?? '',
@@ -216,7 +218,7 @@ function pendingInput(part: ToolPart) {
   const verb = input.action === 'type' ? 'Type into' : input.action === 'press' ? `Press ${input.key === ' ' ? 'Space' : input.key} in` : 'Click'
   const blocked = target && target !== 'loading' && input.action === 'type' && target.blocked ? `This is ${target.blocked}; typing into it is never allowed.` : null
   return {
-    id, verb, element, blocked,
+    id, verb, element, blocked, why: part.approval.requestReason,
     kind: target && target !== 'loading' ? [target.tag, target.type].filter(Boolean).join(' ') : '',
     tab: tabId !== undefined ? tabTitles.value[tabId] : 'unknown tab',
     url: input.url ?? '',
@@ -231,7 +233,7 @@ function pendingMcpCall(part: ToolPart) {
   if (getToolName(part) !== 'call_mcp_tool' || part.state !== 'approval-requested') return null
   const input = (part.input ?? {}) as { server?: string, name?: string, input?: unknown }
   const server = settings.value.mcpServers.find(s => s.name === input.server)
-  return { id: part.approval.id, name: input.name ?? '?', server: input.server ?? '?', url: server?.url ?? '', key: server ? mcpToolKey(server.url, input.name ?? '') : '', args: JSON.stringify(input.input ?? {}, null, 2) }
+  return { id: part.approval.id, why: part.approval.requestReason, name: input.name ?? '?', server: input.server ?? '?', url: server?.url ?? '', key: server ? mcpToolKey(server.url, input.name ?? '') : '', args: JSON.stringify(input.input ?? {}, null, 2) }
 }
 const answer = (id: string, approved: boolean) =>
   chat.value!.addToolApprovalResponse({ id, approved, reason: approved ? undefined : 'The user declined this action.' })
@@ -297,7 +299,7 @@ const retry = (m: UIMessage) => chat.value!.regenerate({ messageId: m.id })
       </div>
       <div v-else class="space-y-1">
         <h2 class="text-lg font-semibold">What can I help with?</h2>
-        <p class="text-sm text-muted">I can read your current tab, any open tab, take screenshots, and run actions a site offers once you confirm them.</p>
+        <p class="text-sm text-muted">I can read your current tab, any open tab, take screenshots, and click, type or run a site's actions for you.</p>
       </div>
       <div class="flex flex-col gap-2">
         <UButton
@@ -407,6 +409,7 @@ const retry = (m: UIMessage) => chat.value!.regenerate({ messageId: m.id })
                   <span class="font-medium">{{ pendingAction(part)!.tab }}</span><template v-if="pendingAction(part)!.frame">, in {{ pendingAction(part)!.frame }}</template>?
                 </p>
                 <p class="text-xs text-muted break-all">{{ pendingAction(part)!.url }}</p>
+                <p v-if="pendingAction(part)!.why" class="text-xs text-warning" data-paused-reason>{{ pendingAction(part)!.why }}</p>
                 <p class="text-xs text-muted">The site's own code runs this action and it may change things there. It only runs if the tab is still on this page.</p>
                 <pre class="text-xs bg-elevated rounded p-2 overflow-x-auto max-h-48">{{ pendingAction(part)!.args }}</pre>
                 <div class="flex flex-wrap gap-2">
@@ -426,6 +429,7 @@ const retry = (m: UIMessage) => chat.value!.regenerate({ messageId: m.id })
                   on <span class="font-medium">{{ pendingInput(part)!.tab }}</span>?
                 </p>
                 <p class="text-xs text-muted break-all">{{ pendingInput(part)!.url }}</p>
+                <p v-if="pendingInput(part)!.why" class="text-xs text-warning" data-paused-reason>{{ pendingInput(part)!.why }}</p>
                 <template v-if="pendingInput(part)!.text !== null">
                   <p class="text-xs text-muted">Exact text{{ pendingInput(part)!.submit ? ', then Enter to send' : '' }}:</p>
                   <pre class="text-xs bg-elevated rounded p-2 overflow-x-auto max-h-48 whitespace-pre-wrap" data-input-text>{{ pendingInput(part)!.text }}</pre>
@@ -447,6 +451,7 @@ const retry = (m: UIMessage) => chat.value!.regenerate({ messageId: m.id })
                   <span class="font-medium">{{ pendingMcpCall(part)!.server }}</span>?
                 </p>
                 <p class="text-xs text-muted break-all">{{ pendingMcpCall(part)!.url }}</p>
+                <p v-if="pendingMcpCall(part)!.why" class="text-xs text-warning" data-paused-reason>{{ pendingMcpCall(part)!.why }}</p>
                 <p class="text-xs text-muted">The server does not mark this tool read-only, so it may change things there.</p>
                 <pre class="text-xs bg-elevated rounded p-2 overflow-x-auto max-h-48">{{ pendingMcpCall(part)!.args }}</pre>
                 <div class="flex flex-wrap gap-2">
@@ -511,6 +516,7 @@ const retry = (m: UIMessage) => chat.value!.regenerate({ messageId: m.id })
         <template #footer>
           <div class="flex items-center gap-1 min-w-0">
             <TabPicker v-model="attached" />
+            <PermissionPicker />
             <ModelPicker />
           </div>
           <UChatPromptSubmit :status="status" :disabled="!ready" @stop="chat!.stop()" @reload="chat!.regenerate()" />

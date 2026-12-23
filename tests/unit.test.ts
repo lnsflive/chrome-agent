@@ -73,3 +73,22 @@ test('page input actions are checked before the card and again before they run',
   assert.equal(samePage('https://chat.example/room#m1', 'https://chat.example/room'), true)
   assert.equal(samePage('https://chat.example/room?x', 'https://chat.example/room'), false)
 })
+
+test('auto mode pauses on sending, deleting and paying', async () => {
+  const { inputRisk, riskyName, toolRisk } = await import('../src/lib/permissions.ts')
+  assert.equal(riskyName('add_to_cart'), null)
+  assert.equal(riskyName('deleteNote'), 'delete')
+  assert.equal(riskyName('Clear history'), 'clear')
+  assert.equal(riskyName('Search'), null)
+  assert.equal(toolRisk('add_note'), null)
+  assert.equal(toolRisk('archive', { destructiveHint: true }), 'the tool says it is destructive')
+  const field = { name: 'Search', tag: 'input', type: 'text' }
+  assert.equal(inputRisk({ action: 'type', element: field }), null)
+  assert.match(inputRisk({ action: 'type', submit: true, element: field })!, /Enter/)
+  assert.match(inputRisk({ action: 'press', key: 'Enter', element: field })!, /Enter/)
+  assert.equal(inputRisk({ action: 'press', key: 'Tab', element: field }), null)
+  assert.equal(inputRisk({ action: 'click', element: { name: 'Next page', tag: 'a' } }), null)
+  assert.match(inputRisk({ action: 'click', element: { name: 'Pay now', tag: 'button' } })!, /pay/)
+  assert.match(inputRisk({ action: 'click', element: { name: 'Go', tag: 'input', type: 'submit' } })!, /submits/)
+  assert.match(inputRisk({ action: 'click', element: null })!, /could not be checked/)
+})
