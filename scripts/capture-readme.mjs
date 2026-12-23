@@ -25,6 +25,9 @@ const pages = {
     <p>Budget: about 420 EUR per person, excluding flights.</p></main>`,
   '/release': `<title>Release notes 2.4</title><main style="${style}"><h1>Release notes 2.4</h1>
     <p>New: offline mode for saved boards.</p><p>Fixed: CSV export drops the last row.</p><p>Changed: minimum browser is now Chrome 116.</p></main>`,
+  '/team': `<title>Design team chat</title><main style="${style}"><h1># design-team</h1>
+    <p><b>Sam:</b> Can someone post the Lisbon itinerary for the offsite?</p>
+    <div contenteditable="true" role="textbox" aria-label="Message #design-team" style="border:1px solid #ccc;padding:8px;min-height:2em"></div></main>`,
   '/docs': `<title>Getting started — Sample docs</title><main style="${style}"><h1>Getting started</h1><p>Install the CLI and run init.</p></main>`
 }
 const site = createServer((q, r) => { r.setHeader('content-type', 'text/html; charset=utf-8'); r.end(pages[q.url] ?? '') })
@@ -52,7 +55,7 @@ async function reply(panel, n) {
 try {
   const sw = ctx.serviceWorkers()[0] ?? await ctx.waitForEvent('serviceworker')
   const id = new URL(sw.url()).host
-  for (const p of ['/release', '/docs', '/trip']) await (await ctx.newPage()).goto(origin + p)
+  for (const p of ['/release', '/docs', '/team', '/trip']) await (await ctx.newPage()).goto(origin + p)
   const trip = ctx.pages().at(-1)
   const panel = await ctx.newPage()
   await panel.setViewportSize({ width: W, height: H })
@@ -112,6 +115,23 @@ try {
   await panel.getByRole('button', { name: /^Actions for What tabs do I have open\?, / }).click()
   await shot(panel, 'sessions')
   await panel.keyboard.press('Escape')
+  await panel.locator('[data-recents]').getByText('Summarize this itinerary').click().catch(() => {})
+  await panel.keyboard.press('Escape')
+  await panel.locator('[data-recents], [data-pinned]').first().waitFor({ state: 'hidden' })
+
+  // Acting on a page in Auto: typing and sending pauses with the reason; the permission menu is open.
+  const team = ctx.pages().find(p => p.url().endsWith('/team'))
+  await team.bringToFront()
+  await panel.locator('header').getByRole('button', { name: 'New chat', exact: true }).click()
+  await prompt.fill('Type "Itinerary: Fri arrive 14:20, Sat tram 28 at 9:00, Sun Sintra day trip." into the message and send')
+  await prompt.press('Enter')
+  await panel.locator('[data-input-confirm] [data-paused-reason]').waitFor()
+  await panel.setViewportSize({ width: W, height: 1040 })
+  await panel.getByRole('button', { name: 'Permission mode' }).click()
+  await panel.getByRole('menuitemcheckbox', { name: /Full access/ }).waitFor()
+  await shot(panel, 'act')
+  await panel.keyboard.press('Escape')
+  await panel.setViewportSize({ width: W, height: H })
 } finally {
   await ctx.close(); site.close(); mock.server.close(); rmSync(profile, { recursive: true, force: true })
 }

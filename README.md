@@ -29,6 +29,7 @@
   <tr>
     <td><a href="docs/screenshots/attach-tab.png"><img src="docs/readme/screenshots/attach-tab.png" width="160" alt="A second open tab attached to the prompt as a chip"></a></td>
     <td><a href="docs/screenshots/answer.png"><img src="docs/readme/screenshots/answer.png" width="160" alt="Answers about the current tab and an attached tab, after reading the pages and taking a screenshot"></a></td>
+    <td><a href="docs/screenshots/act.png"><img src="docs/readme/screenshots/act.png" width="160" alt="Auto pauses before typing into a chat and sending, with the element, page and exact text; the permission menu shows Manual, Auto and Full access"></a></td>
     <td><a href="docs/screenshots/sessions.png"><img src="docs/readme/screenshots/sessions.png" width="160" alt="The sidebar with a pinned chat, recent chats and a row menu to pin, rename or delete"></a></td>
     <td><a href="docs/screenshots/models.png"><img src="docs/readme/screenshots/models.png" width="160" alt="Model picker listing models discovered from the provider"></a></td>
     <td><a href="docs/screenshots/settings.png"><img src="docs/readme/screenshots/settings.png" width="160" alt="Adding a provider with a base URL and a masked API key"></a></td>
