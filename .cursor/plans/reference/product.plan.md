@@ -80,7 +80,7 @@ The picker next to the model (`src/components/PermissionPicker.vue`) is stored a
 - `chrome.storage.local`: `settings`, `chats` (index), `chat:<id>`, `draft:<id>`, `openChat`,
   `pendingPin`, `models:<provider>`, `keys` (remembered keys and tokens).
 - `chrome.storage.session`: keys and tokens not remembered.
-- Screenshots are stripped before saving. No encryption and no quota handling: see
+- Screenshots are stripped before saving. At `f6bde7b` there is no encryption or quota handling. See
   [../storage-and-vault.plan.md](../storage-and-vault.plan.md).
 
 ## Verification and deploy
