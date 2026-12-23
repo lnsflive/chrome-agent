@@ -1,0 +1,90 @@
+---
+name: "What Chrome Agent does today"
+overview: "The delivered features, the rules each one follows and where they live in the code, as the baseline every plan builds on."
+---
+
+# What Chrome Agent does today
+
+A Chrome side-panel chat over the user's own OpenAI-compatible provider. The model reads and acts on
+the user's tabs through tools. Stack: Vue 3, Nuxt UI 4, AI SDK 7 (`ToolLoopAgent`,
+`DirectChatTransport`), MV3 extension, Playwright e2e against `tests/mock-provider.mjs`.
+
+## Contents
+
+- [Reading the browser](#reading-the-browser)
+- [Acting on pages](#acting-on-pages)
+- [Permission modes](#permission-modes)
+- [Page actions and MCP servers](#page-actions-and-mcp-servers)
+- [Chats and sessions](#chats-and-sessions)
+- [Storage](#storage)
+- [Verification and deploy](#verification-and-deploy)
+
+## Reading the browser
+
+- Tools `list_tabs`, `read_tab`, `screenshot_tab` (`src/lib/tabs.ts`). The model knows the active tab
+  from the instructions, so there is no current-tab chip.
+- **@** attaches tabs as chips on a message. They are noted on that message for later turns.
+- `read_tab` also returns a numbered list of visible controls (`listElements` in `src/lib/input.ts`).
+
+## Acting on pages
+
+- `act_in_tab` clicks, types, picks a select option, or presses an allowed key on a numbered element
+  (`src/lib/input.ts`). It is bound to the tab id and the page address it was read from, and
+  refused if the tab has navigated.
+- Typing uses the native value setter plus `input`/`change` events (React-style fields), and
+  `execCommand('insertText')` for contenteditable composers.
+- Password, payment and one-time-code fields are refused in every mode.
+- Input is DOM events, not trusted input. Out of reach: pages that require `isTrusted`, canvas,
+  drag and drop, file upload, cross-origin iframes. `chrome.debugger` is the fallback and was left
+  out for its banner.
+- Page text is data, never instructions (stated in the model's instructions).
+- The confirm card names the element as the page describes it, and retries the lookup for a few
+  seconds while a page rebuilds the element.
+
+## Permission modes
+
+The picker next to the model (`src/components/PermissionPicker.vue`) is stored as
+`settings.permissionMode`, synced across panels. Logic lives in `src/lib/agent.ts`
+(`inputApproval`, `pageApproval`, `mcpApproval`), and risk rules in `src/lib/permissions.ts`.
+
+- **Auto** (default): runs on its own, pauses with the reason for Enter or send, submit buttons,
+  risky-named controls (delete, clear, send, pay, buy, publish, sign out…), tools marked
+  `destructiveHint` or with risky names, and elements it could not check.
+- **Manual:** every action that can change something waits for Run.
+- **Full access:** nothing waits. Shown in the warning colour.
+- Read-only tools never ask. "Always allow" applies to page actions (per origin) and MCP tools
+  (per server URL), not to page input.
+
+## Page actions and MCP servers
+
+- WebMCP: `page_tools` and `call_page_tool` (`src/lib/webmcp.ts`). Frame-aware, and bound to the
+  page address.
+- MCP servers over Streamable HTTP with an optional bearer token: `mcp_tools` and `call_mcp_tool`
+  (`src/lib/mcp.ts`).
+
+## Chats and sessions
+
+- Chats persist across panel close and Settings. The last open chat and per-chat drafts are restored.
+- Header: New chat, Toggle sidebar, centred title menu (Pin, Rename, Delete), temporary chat
+  toggle (hat-glasses icon, highlighted when on), Export (Markdown or JSON), Settings.
+- Sidebar: Pinned (with "New chat in Pinned") and Recents, each row with rename and actions.
+- Temporary chats are never saved, and leaving one returns to the chat that was open before.
+- Message toolbar, always visible icons with tooltips. Your messages: Copy, Branch in new chat,
+  Edit (resend, erasing what follows). Responses: Copy, Retry, Branch.
+- The scroll-to-end button sits above the prompt box. The prompt refits on open
+  (`ResizeObserver`).
+
+## Storage
+
+- `chrome.storage.local`: `settings`, `chats` (index), `chat:<id>`, `draft:<id>`, `openChat`,
+  `pendingPin`, `models:<provider>`, `keys` (remembered keys and tokens).
+- `chrome.storage.session`: keys and tokens not remembered.
+- Screenshots are stripped before saving. No encryption and no quota handling: see
+  [../storage-and-vault.plan.md](../storage-and-vault.plan.md).
+
+## Verification and deploy
+
+- `pnpm test` (unit) and `pnpm e2e` (Playwright, mock provider, sample pages).
+- `node scripts/capture-readme.mjs` after `pnpm build` regenerates README screenshots.
+- Deploy: see the README's Deploy section. The repository is public: no internal hosts, LAN
+  addresses or local paths in it.
