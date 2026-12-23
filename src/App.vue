@@ -5,7 +5,7 @@ import ChatView from './components/ChatView.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import ChatRow from './components/ChatRow.vue'
 import { loadSettings, loaded, settings } from './lib/settings'
-import { deleteChat, lastOpen, listChats, loadChat, pinChat, pinWhenSaved, rememberOpen, renameChat, type ChatSummary } from './lib/history'
+import { branchChat, deleteChat, lastOpen, listChats, loadChat, pinChat, pinWhenSaved, rememberOpen, renameChat, type ChatSummary } from './lib/history'
 
 const view = ref<'chat' | 'settings'>('chat')
 const chatId = ref<string>(crypto.randomUUID())
@@ -66,6 +66,14 @@ async function openChat(id: string) {
   historyOpen.value = false
   view.value = 'chat'
   rememberOpen(id)
+}
+
+// Branch: open the new chat made from this one's messages. A temporary chat branches into a saved one.
+async function onBranch(messages: UIMessage[], draft: string) {
+  const from = current.value?.title ?? (temporary.value ? 'Temporary chat' : 'New chat')
+  const id = await branchChat(messages, from, settings.value.model ?? undefined, draft)
+  await refreshHistory()
+  await openChat(id)
 }
 
 // A chat is remembered as open once it has been saved (after its first reply).
@@ -241,7 +249,7 @@ const deleteOpen = computed({ get: () => !!deleting.value, set: v => { if (!v) d
             </div>
           </template>
         </UModal>
-        <ChatView :key="chatId" :chat-id="chatId" :initial-messages="initial" :temporary="temporary" @saved="onSaved" />
+        <ChatView :key="chatId" :chat-id="chatId" :initial-messages="initial" :temporary="temporary" @saved="onSaved" @branch="onBranch" />
       </div>
     </div>
   </UApp>

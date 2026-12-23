@@ -107,3 +107,14 @@ export async function deleteChat(id: string) {
   await chrome.storage.local.set({ [INDEX]: index })
   if (await lastOpen() === id) await rememberOpen(null)
 }
+
+// A new chat that starts with a copy of another's messages (up to the point it branched from),
+// named after it, and optionally with a message ready in its prompt box.
+export async function branchChat(messages: UIMessage[], from: string, model?: string, draft = '') {
+  const id = crypto.randomUUID()
+  const index = (await listChats()).filter(c => c.id !== id)
+  index.push({ id, title: `Branch · ${from}`.slice(0, 80), renamed: true, updatedAt: Date.now(), model })
+  await chrome.storage.local.set({ [key(id)]: stripImages(messages), [INDEX]: index })
+  await saveDraft(id, draft)
+  return id
+}

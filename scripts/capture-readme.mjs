@@ -100,16 +100,16 @@ try {
   await panel.setViewportSize({ width: W, height: H })
 
   // Saved sessions: a second chat, then the history panel listing both.
-  await panel.getByRole('button', { name: 'New chat' }).click()
+  await panel.locator('header').getByRole('button', { name: 'New chat', exact: true }).click()
   await prompt.fill('What tabs do I have open?')
   await prompt.press('Enter')
   await reply(panel, 0)
   // Pin the first chat so the sidebar shows both sections.
   await panel.getByRole('button', { name: 'Toggle sidebar' }).click()
-  await panel.getByRole('button', { name: 'Actions for Summarize this itinerary' }).click()
+  await panel.getByRole('button', { name: /^Actions for Summarize this itinerary, / }).click()
   await panel.getByRole('menuitem', { name: 'Pin' }).click()
   await panel.locator('[data-pinned]').getByText('Summarize this itinerary').waitFor()
-  await panel.getByRole('button', { name: 'Actions for What tabs do I have open?' }).click()
+  await panel.getByRole('button', { name: /^Actions for What tabs do I have open\?, / }).click()
   await shot(panel, 'sessions')
   await panel.keyboard.press('Escape')
 } finally {

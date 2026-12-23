@@ -114,7 +114,7 @@ try {
   await panel.getByText('What can I help with?').waitFor()
 
   for (const [i, model] of models.entries()) {
-    if (i > 0) await panel.getByRole('button', { name: 'New chat' }).click()
+    if (i > 0) await panel.locator('header').getByRole('button', { name: 'New chat', exact: true }).click()
     await recipe.bringToFront()
     // Pick the model from the discovered list.
     await panel.getByRole('button', { name: i === 0 ? 'Choose model' : models[i - 1] }).click()
@@ -166,7 +166,7 @@ try {
 
   // Page actions (WebMCP): each call waits for Run or Decline in the panel.
   {
-    await panel.getByRole('button', { name: 'New chat' }).click()
+    await panel.locator('header').getByRole('button', { name: 'New chat', exact: true }).click()
     const shop = await ctx.newPage(); await shop.goto(`${origin}/shop`)
     await shop.bringToFront()
     const prompt = panel.getByPlaceholder(/Ask about this tab/)
@@ -234,7 +234,7 @@ try {
 
   // MCP tools: a read-only tool runs at once; one that writes waits for Run.
   {
-    await panel.getByRole('button', { name: 'New chat' }).click()
+    await panel.locator('header').getByRole('button', { name: 'New chat', exact: true }).click()
     const prompt = panel.getByPlaceholder(/Ask about this tab/)
     await prompt.fill('What notes do I have?')
     await prompt.press('Enter')
@@ -282,7 +282,7 @@ try {
 
   // Page actions: "Always allow on <site>" covers later calls of that action on that site.
   {
-    await panel.getByRole('button', { name: 'New chat' }).click()
+    await panel.locator('header').getByRole('button', { name: 'New chat', exact: true }).click()
     const shop = await ctx.newPage(); await shop.goto(`${origin}/shop`)
     await shop.bringToFront()
     const prompt = panel.getByPlaceholder(/Ask about this tab/)
@@ -317,6 +317,78 @@ try {
   const chats = await sw.evaluate(async () => (await chrome.storage.local.get('chats')).chats?.length ?? 0)
   check('chats saved to history', chats === models.length + 3, `${chats} saved`)
 
+  // Message actions: copy your own message, edit and resend it, retry a response, branch from either.
+  {
+    await panel.locator('header').getByRole('button', { name: 'New chat', exact: true }).click()
+    await recipe.bringToFront()
+    const prompt = panel.getByPlaceholder(/Ask about/)
+    await prompt.fill('How long does the cake bake?')
+    await prompt.press('Enter')
+    await waitForReply(panel, 0)
+    await prompt.fill('What tabs do I have open?')
+    await prompt.press('Enter')
+    await waitForReply(panel, 2)
+    const users = panel.locator('article').filter({ has: panel.locator('[data-message-actions="user"]') })
+
+    await users.first().hover()
+    await users.first().locator('[data-copy]').click()
+    const clip = await panel.evaluate(() => navigator.clipboard.readText()).catch(e => String(e))
+    check('your own message can be copied', clip === 'How long does the cake bake?', clip)
+
+    // Branch from a response: a new chat with the chat up to and including that response.
+    const firstAnswer = panel.locator('article').nth(1)
+    await firstAnswer.hover()
+    await firstAnswer.getByRole('button', { name: 'More actions' }).click()
+    await panel.getByRole('menuitem', { name: 'Branch in new chat' }).click()
+    await panel.locator('[data-chat-title]').getByText(/^Branch · /).waitFor()
+    const branched = await panel.locator('article').evaluateAll(a => a.map(x => x.innerText.split('\n')[0]))
+    check('branch from a response copies the chat up to it', branched.length === 2 && /How long/.test(branched[0]), JSON.stringify(branched))
+
+    // Branch from your message: the messages before it, and that message ready in the prompt.
+    await panel.getByRole('button', { name: 'Toggle sidebar' }).click()
+    await panel.locator('[data-recents]').getByText('How long does the cake bake?', { exact: true }).click()
+    await users.nth(1).hover()
+    await users.nth(1).getByRole('button', { name: 'Branch in new chat' }).click()
+    await panel.locator('[data-chat-title]').getByText(/^Branch · /).waitFor()
+    const userBranch = { count: await panel.locator('article').count(), draft: await prompt.inputValue() }
+    check('branch from your message keeps what came before and puts it in the prompt', userBranch.count === 2 && userBranch.draft === 'What tabs do I have open?', JSON.stringify(userBranch))
+    await prompt.fill('')
+
+    // Edit the first message and send: it is replaced and everything after it is asked again.
+    await panel.getByRole('button', { name: 'Toggle sidebar' }).click()
+    await panel.locator('[data-recents]').getByText('How long does the cake bake?', { exact: true }).click()
+    await users.first().hover()
+    await users.first().getByRole('button', { name: 'Edit message' }).click()
+    await panel.locator('[data-edit-message] textarea').fill('What tabs do I have open?')
+    await panel.locator('[data-edit-message]').getByRole('button', { name: 'Send' }).click()
+    await waitForReply(panel, 0)
+    const after = await panel.locator('article').evaluateAll(a => a.map(x => x.innerText))
+    check('edited message is resent and what came after is gone', after.length === 2 && /What tabs do I have open/.test(after[0]) && /tabs open/.test(after[1]), JSON.stringify(after.map(t => t.slice(0, 40))))
+    const stored = await sw.evaluate(async () => {
+      const { chats } = await chrome.storage.local.get('chats')
+      // An unrenamed chat is named after its first message, so the edit renamed it.
+      const id = chats.find(c => c.title === 'What tabs do I have open?' && !c.renamed)?.id
+      return id ? (await chrome.storage.local.get(`chat:${id}`))[`chat:${id}`].length : -1
+    })
+    check('the edited chat is saved without the erased messages', stored === 2, String(stored))
+
+    // Cancel leaves the message as it was.
+    await users.first().hover()
+    await users.first().getByRole('button', { name: 'Edit message' }).click()
+    await panel.locator('[data-edit-message] textarea').fill('never sent')
+    await panel.locator('[data-edit-message]').getByRole('button', { name: 'Cancel' }).click()
+    check('cancelling an edit keeps the message', /What tabs do I have open/.test(await users.first().innerText()) && !(await panel.locator('[data-edit-message]').count()))
+
+    // Retry asks again for that response.
+    const before = await panel.locator('article').count()
+    await panel.locator('article').last().hover()
+    await panel.locator('article').last().getByRole('button', { name: 'More actions' }).click()
+    await panel.getByRole('menuitem', { name: 'Retry' }).click()
+    await panel.waitForFunction(() => document.querySelector('[data-chat-status]')?.dataset.chatStatus !== 'ready', null, { timeout: 5000 }).catch(() => {})
+    await panel.waitForFunction(() => document.querySelector('[data-chat-status]')?.dataset.chatStatus === 'ready', null, { timeout: 60000 })
+    check('retry replaces the response', (await panel.locator('article').count()) === before && /tabs open/.test(await panel.locator('article').last().innerText()))
+  }
+
   // Sessions persist: the open chat survives Settings and a panel close/reopen.
   {
     const lastAnswer = await panel.locator('article').last().innerText()
@@ -343,25 +415,28 @@ try {
 
     // Pin it from the sidebar's row menu: it moves to Pinned.
     await reopened.getByRole('button', { name: 'Toggle sidebar' }).click()
-    await reopened.getByRole('button', { name: 'Actions for Shopping notes' }).click()
+    await reopened.getByRole('button', { name: /^Actions for Shopping notes, / }).click()
     await reopened.getByRole('menuitem', { name: 'Pin' }).click()
     await reopened.locator('[data-pinned]').getByText('Shopping notes').waitFor()
     check('pinned chat listed under Pinned', !(await reopened.locator('[data-recents]').getByText('Shopping notes').count()))
 
     // Delete asks first; Cancel keeps it, Delete removes it.
     const victim = (await reopened.locator('[data-recents] li').first().innerText()).trim()
-    await reopened.getByRole('button', { name: `Actions for ${victim}` }).click()
+    const victimRow = reopened.locator('[data-recents] li').first()
+    await victimRow.hover()
+    await victimRow.getByRole('button', { name: /^Actions for / }).click()
     await reopened.getByRole('menuitem', { name: 'Delete' }).click()
     await reopened.getByRole('button', { name: 'Cancel' }).click()
-    const kept = await reopened.locator('[data-recents]').getByText(victim, { exact: true }).count()
+    const keptCount = await reopened.locator('[data-recents]').getByText(victim, { exact: true }).count()
     await reopened.getByRole('button', { name: 'Toggle sidebar' }).click().catch(() => {})
     if (!(await reopened.locator('[data-recents]').isVisible())) await reopened.getByRole('button', { name: 'Toggle sidebar' }).click()
-    await reopened.getByRole('button', { name: `Actions for ${victim}` }).click()
+    await victimRow.hover()
+    await victimRow.getByRole('button', { name: /^Actions for / }).click()
     await reopened.getByRole('menuitem', { name: 'Delete' }).click()
     await reopened.locator('[data-confirm-delete]').click()
-    await reopened.locator('[data-recents]').getByText(victim, { exact: true }).waitFor({ state: 'detached' })
+    await reopened.waitForFunction(([t, n]) => [...document.querySelectorAll('[data-recents] li')].filter(li => li.innerText.trim() === t).length === n - 1, [victim, keptCount])
     const stored = await sw.evaluate(async () => (await chrome.storage.local.get('chats')).chats.map(c => c.title))
-    check('delete asks first, then removes the chat', kept === 1 && !stored.includes(victim), victim)
+    check('delete asks first, then removes the chat', keptCount >= 1 && stored.filter(t => t === victim).length === keptCount - 1, victim)
 
     // "New chat in Pinned": the next chat started there is pinned once it is saved.
     await reopened.getByRole('button', { name: 'New chat in Pinned' }).click()
@@ -390,7 +465,7 @@ try {
     await narrow.close()
 
     // A message typed in a new chat survives closing the panel, and going temporary and back.
-    await panel.getByRole('button', { name: 'New chat' }).click()
+    await panel.locator('header').getByRole('button', { name: 'New chat', exact: true }).click()
     await panel.getByPlaceholder(/Ask about/).fill('half-typed question')
     await panel.waitForTimeout(400)
     const again = await ctx.newPage()

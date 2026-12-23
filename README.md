@@ -60,6 +60,10 @@ It can also use the tools of MCP servers you add, such as your own services.
   messages and anything you had typed. The sidebar lists pinned chats and recent ones; the chat's
   title at the top and each row's **…** menu pin, rename or delete it. **New chat in Pinned**
   starts a chat that is pinned once it is saved.
+- **Message actions.** Hover a message for its toolbar. Your messages: **Copy**, **Branch in new
+  chat** and **Edit**; sending an edit replaces the message and asks again, erasing what came after.
+  Responses: **Copy**, then **…** for **Retry** and **Branch in new chat**. A branch is a new chat
+  with the messages up to that point; branching from your message puts it in the prompt to change.
 - **Temporary chats.** The glasses button starts a chat that is never saved and is gone when you
   leave it; switching back returns you to the chat you were in.
 - **Attach any tab.** **@** opens a searchable list of open tabs. Attached tabs show as chips on

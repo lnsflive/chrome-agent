@@ -14,7 +14,7 @@ import ChatMarkdown from './ChatMarkdown.vue'
 
 // A temporary chat is never saved: it is gone when you start another chat or close the panel.
 const props = defineProps<{ chatId: string, initialMessages: UIMessage[], temporary?: boolean }>()
-const emit = defineEmits<{ saved: [] }>()
+const emit = defineEmits<{ saved: [], branch: [messages: UIMessage[], draft: string] }>()
 
 
 const input = ref('')
@@ -179,12 +179,50 @@ async function alwaysAllow(id: string, key: string) {
 // Copy shows "Copied" with a check for two seconds, so it is clear the copy happened.
 const copiedId = ref<string | null>(null)
 let copiedTimer: ReturnType<typeof setTimeout> | undefined
+const textOf = (m: UIMessage) => m.parts.filter(isTextUIPart).map(p => p.text).join('\n\n')
 async function copy(m: UIMessage) {
-  await navigator.clipboard.writeText(m.parts.filter(isTextUIPart).map(p => p.text).join('\n\n'))
+  await navigator.clipboard.writeText(textOf(m))
   copiedId.value = m.id
   clearTimeout(copiedTimer)
   copiedTimer = setTimeout(() => { copiedId.value = null }, 2000)
 }
+
+// Editing one of your messages and sending it replaces it, erases everything after it, and asks
+// again as if it were sent for the first time. Its attached tabs stay attached.
+const editingId = ref<string | null>(null)
+const editText = ref('')
+const busy = computed(() => status.value === 'submitted' || status.value === 'streaming')
+function startEdit(m: UIMessage) {
+  editingId.value = m.id
+  editText.value = textOf(m)
+}
+async function saveEdit(m: UIMessage) {
+  const text = editText.value.trim()
+  if (!text || !ready.value) return
+  editingId.value = null
+  sending = attachedOf(m)
+  const tabs = sending.map(({ id, title, url, favIconUrl }) => ({ id, title, url, favIconUrl }))
+  const replaced = chat.value!.sendMessage({ text, messageId: m.id, metadata: tabs.length ? { tabs } : undefined })
+  if (!props.temporary) saveChat(props.chatId, chat.value!.messages, settings.value.model ?? undefined).then(() => emit('saved'))
+  await replaced
+}
+
+// Branch: a new chat with this one's messages. From a response, up to and including it; from one of
+// your messages, everything before it, with that message ready in the prompt to change and send.
+function branch(m: UIMessage) {
+  const at = messages.value.findIndex(x => x.id === m.id)
+  const plain = JSON.parse(JSON.stringify(messages.value)) as UIMessage[]
+  if (m.role === 'user') emit('branch', plain.slice(0, at), textOf(m))
+  else emit('branch', plain.slice(0, at + 1), '')
+}
+
+// Retry the response: ask again from the message before it.
+const retry = (m: UIMessage) => chat.value!.regenerate({ messageId: m.id })
+
+const responseMenu = (m: UIMessage) => [[
+  { label: 'Retry', icon: 'i-lucide-refresh-cw', disabled: busy.value, onSelect: () => retry(m) },
+  { label: 'Branch in new chat', icon: 'i-lucide-git-branch', disabled: busy.value, onSelect: () => branch(m) }
+]]
 
 </script>
 
@@ -220,26 +258,46 @@ async function copy(m: UIMessage) {
       :status="status"
       should-auto-scroll
       class="px-3"
-      :assistant="{ actions: [] }"
-      :user="{ ui: { content: 'text-sm' } }"
+      :assistant="{ actions: [], ui: { actions: 'has-[[data-state=open]]:opacity-100' } }"
+      :user="{ actions: [], ui: { content: 'text-sm has-[[data-edit-message]]:bg-transparent has-[[data-edit-message]]:p-0', container: 'has-[[data-edit-message]]:max-w-full! has-[[data-edit-message]]:w-full', body: 'has-[[data-edit-message]]:w-full' } }"
       :ui="{ viewport: 'py-4' }"
     >
       <template #actions="{ message }">
-        <UTooltip v-if="message.role === 'assistant'" :text="copiedId === message.id ? 'Copied' : 'Copy'">
-          <UButton
-            size="sm"
-            :color="copiedId === message.id ? 'success' : 'neutral'"
-            variant="ghost"
-            :icon="copiedId === message.id ? 'i-lucide-copy-check' : 'i-lucide-copy'"
-            :label="copiedId === message.id ? 'Copied' : undefined"
-            :aria-label="copiedId === message.id ? 'Copied' : 'Copy'"
-            data-copy
-            @click="copy(message)"
-          />
-        </UTooltip>
+        <div v-if="editingId !== message.id" class="flex items-center" :data-message-actions="message.role">
+          <UTooltip :text="copiedId === message.id ? 'Copied' : 'Copy'">
+            <UButton
+              size="sm"
+              :color="copiedId === message.id ? 'success' : 'neutral'"
+              variant="ghost"
+              :icon="copiedId === message.id ? 'i-lucide-copy-check' : 'i-lucide-copy'"
+              :label="copiedId === message.id ? 'Copied' : undefined"
+              :aria-label="copiedId === message.id ? 'Copied' : 'Copy'"
+              data-copy
+              @click="copy(message)"
+            />
+          </UTooltip>
+          <template v-if="message.role === 'user'">
+            <UTooltip text="Branch in new chat">
+              <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-git-branch" aria-label="Branch in new chat" :disabled="busy" @click="branch(message)" />
+            </UTooltip>
+            <UTooltip text="Edit message">
+              <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-pencil" aria-label="Edit message" :disabled="busy" @click="startEdit(message)" />
+            </UTooltip>
+          </template>
+          <UDropdownMenu v-else :items="responseMenu(message)" :content="{ align: 'start' }">
+            <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-ellipsis" aria-label="More actions" />
+          </UDropdownMenu>
+        </div>
       </template>
       <template #content="{ message }">
-        <template v-if="message.role === 'user'">
+        <form v-if="message.role === 'user' && editingId === message.id" class="w-full space-y-2" data-edit-message @submit.prevent="saveEdit(message)">
+          <UTextarea v-model="editText" autoresize :maxrows="10" autofocus class="w-full" aria-label="Edit message" @keydown.enter.exact.prevent="saveEdit(message)" @keydown.esc="editingId = null" />
+          <div class="flex justify-end gap-2">
+            <UButton label="Cancel" color="neutral" variant="outline" size="sm" @click="editingId = null" />
+            <UButton type="submit" label="Send" size="sm" :disabled="!editText.trim() || !ready" />
+          </div>
+        </form>
+        <template v-else-if="message.role === 'user'">
           <div v-if="attachedOf(message).length" class="flex flex-wrap gap-1 mb-1.5">
             <UBadge
               v-for="t in attachedOf(message)"

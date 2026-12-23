@@ -25,7 +25,7 @@ const when = (t: number) => new Intl.DateTimeFormat(undefined, { month: 'short',
         variant="ghost"
         size="xs"
         class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
-        :aria-label="`Actions for ${chat.title}`"
+        :aria-label="`Actions for ${chat.title}, ${when(chat.updatedAt)}`"
       />
     </UDropdownMenu>
   </div>
