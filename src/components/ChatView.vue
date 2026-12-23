@@ -85,6 +85,29 @@ function makeChat() {
 makeChat()
 watch(() => props.chatId, makeChat)
 
+// For the header's export button: the messages on screen, and how many there are.
+// The scroll-to-end button shows when you are more than 100px from the end, like the library's.
+const scroller = useTemplateRef<HTMLElement>('scroller')
+const awayFromEnd = ref(false)
+function checkScroll() {
+  const el = scroller.value
+  awayFromEnd.value = !!el && el.scrollHeight - (el.scrollTop + el.clientHeight) >= 100
+}
+const scrollToEnd = () => scroller.value?.scrollTo({ top: scroller.value.scrollHeight, behavior: 'smooth' })
+// The list grows as replies stream in, and the box above it changes the room it has.
+const contentResized = new ResizeObserver(() => checkScroll())
+watch(scroller, (el, old) => {
+  if (old) contentResized.disconnect()
+  if (el) { contentResized.observe(el); if (el.firstElementChild) contentResized.observe(el.firstElementChild); checkScroll() }
+})
+onUnmounted(() => contentResized.disconnect())
+
+const count = computed(() => chat.value!.messages.length)
+defineExpose({
+  messages: () => JSON.parse(JSON.stringify(chat.value!.messages)) as UIMessage[],
+  count
+})
+
 const status = computed(() => chat.value!.status)
 const messages = computed(() => chat.value!.messages)
 const error = computed(() => chat.value!.error)
@@ -219,10 +242,6 @@ function branch(m: UIMessage) {
 // Retry the response: ask again from the message before it.
 const retry = (m: UIMessage) => chat.value!.regenerate({ messageId: m.id })
 
-const responseMenu = (m: UIMessage) => [[
-  { label: 'Retry', icon: 'i-lucide-refresh-cw', disabled: busy.value, onSelect: () => retry(m) },
-  { label: 'Branch in new chat', icon: 'i-lucide-git-branch', disabled: busy.value, onSelect: () => branch(m) }
-]]
 
 </script>
 
@@ -252,25 +271,27 @@ const responseMenu = (m: UIMessage) => [[
       </div>
     </div>
 
-    <div v-else class="flex-1 min-h-0 overflow-y-auto" data-chat-scroll>
+    <div v-else class="relative flex-1 min-h-0 flex flex-col">
+    <div ref="scroller" class="flex-1 min-h-0 overflow-y-auto" data-chat-scroll @scroll.passive="checkScroll">
     <UChatMessages
       :messages="messages"
       :status="status"
       should-auto-scroll
+      :auto-scroll="false"
       class="px-3"
-      :assistant="{ actions: [], ui: { actions: 'has-[[data-state=open]]:opacity-100' } }"
+      :assistant="{ actions: [] }"
       :user="{ actions: [], ui: { content: 'text-sm has-[[data-edit-message]]:bg-transparent has-[[data-edit-message]]:p-0', container: 'has-[[data-edit-message]]:max-w-full! has-[[data-edit-message]]:w-full', body: 'has-[[data-edit-message]]:w-full' } }"
-      :ui="{ viewport: 'py-4' }"
+      :ui="{ viewport: 'hidden' }"
     >
       <template #actions="{ message }">
         <div v-if="editingId !== message.id" class="flex items-center" :data-message-actions="message.role">
-          <UTooltip :text="copiedId === message.id ? 'Copied' : 'Copy'">
+          <!-- Copy: the icon turns to a check and the tooltip says "Copied" for two seconds. -->
+          <UTooltip :key="copiedId === message.id ? 'copied' : 'copy'" :text="copiedId === message.id ? 'Copied' : 'Copy'" :open="copiedId === message.id ? true : undefined">
             <UButton
               size="sm"
               :color="copiedId === message.id ? 'success' : 'neutral'"
               variant="ghost"
               :icon="copiedId === message.id ? 'i-lucide-copy-check' : 'i-lucide-copy'"
-              :label="copiedId === message.id ? 'Copied' : undefined"
               :aria-label="copiedId === message.id ? 'Copied' : 'Copy'"
               data-copy
               @click="copy(message)"
@@ -284,9 +305,14 @@ const responseMenu = (m: UIMessage) => [[
               <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-pencil" aria-label="Edit message" :disabled="busy" @click="startEdit(message)" />
             </UTooltip>
           </template>
-          <UDropdownMenu v-else :items="responseMenu(message)" :content="{ align: 'start' }">
-            <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-ellipsis" aria-label="More actions" />
-          </UDropdownMenu>
+          <template v-else>
+            <UTooltip text="Retry">
+              <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-refresh-cw" aria-label="Retry" :disabled="busy" @click="retry(message)" />
+            </UTooltip>
+            <UTooltip text="Branch in new chat">
+              <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-git-branch" aria-label="Branch in new chat" :disabled="busy" @click="branch(message)" />
+            </UTooltip>
+          </template>
         </div>
       </template>
       <template #content="{ message }">
@@ -370,6 +396,14 @@ const responseMenu = (m: UIMessage) => [[
         </div>
       </template>
     </UChatMessages>
+    </div>
+    <!-- Scroll to the end: pinned to the bottom of the message area, so it always sits just above the
+         prompt box however tall the box grows. -->
+    <Transition enter-from-class="opacity-0" leave-to-class="opacity-0" enter-active-class="transition-opacity" leave-active-class="transition-opacity">
+      <div v-if="awayFromEnd" class="absolute inset-x-0 bottom-2 flex justify-center pointer-events-none z-10">
+        <UButton icon="i-lucide-arrow-down" color="neutral" variant="outline" class="rounded-full pointer-events-auto bg-default" aria-label="Scroll to the end" data-scroll-end @click="scrollToEnd" />
+      </div>
+    </Transition>
     </div>
 
     <div class="p-3 pt-0 shrink-0">

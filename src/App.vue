@@ -5,7 +5,7 @@ import ChatView from './components/ChatView.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import ChatRow from './components/ChatRow.vue'
 import { loadSettings, loaded, settings } from './lib/settings'
-import { branchChat, deleteChat, lastOpen, listChats, loadChat, pinChat, pinWhenSaved, rememberOpen, renameChat, type ChatSummary } from './lib/history'
+import { branchChat, chatToJson, chatToMarkdown, deleteChat, fileName, lastOpen, listChats, loadChat, pinChat, pinWhenSaved, rememberOpen, renameChat, type ChatSummary } from './lib/history'
 
 const view = ref<'chat' | 'settings'>('chat')
 const chatId = ref<string>(crypto.randomUUID())
@@ -76,6 +76,25 @@ async function onBranch(messages: UIMessage[], draft: string) {
   await openChat(id)
 }
 
+// Export the open chat as a file. The chat view passes its live messages, so a temporary chat or
+// one still being answered exports what is on screen.
+const chatView = ref<{ messages: () => UIMessage[], count: number } | null>(null)
+const exportItems = computed(() => [[
+  { label: 'Markdown (.md)', icon: 'i-lucide-file-text', onSelect: () => exportChat('md') },
+  { label: 'JSON (.json)', icon: 'i-lucide-file-json', onSelect: () => exportChat('json') }
+]])
+function exportChat(format: 'md' | 'json') {
+  const messages = chatView.value?.messages() ?? []
+  if (!messages.length) return
+  const title = temporary.value ? 'Temporary chat' : current.value?.title ?? 'Chat'
+  const model = current.value?.model ?? settings.value.model ?? undefined
+  const body = format === 'md' ? chatToMarkdown(title, messages, model) : chatToJson(title, messages, model)
+  const url = URL.createObjectURL(new Blob([body], { type: format === 'md' ? 'text/markdown' : 'application/json' }))
+  const a = Object.assign(document.createElement('a'), { href: url, download: fileName(title, format) })
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
 // A chat is remembered as open once it has been saved (after its first reply).
 async function onSaved() {
   await refreshHistory()
@@ -126,6 +145,7 @@ const current = computed(() => temporary.value ? undefined : chats.value.find(c 
 const pinned = computed(() => chats.value.filter(c => c.pinned))
 const recents = computed(() => chats.value.filter(c => !c.pinned))
 const pinnedOpen = ref(true)
+const hasMessages = computed(() => (chatView.value?.count ?? 0) > 0)
 const deleteOpen = computed({ get: () => !!deleting.value, set: v => { if (!v) deleting.value = null } })
 
 
@@ -178,6 +198,11 @@ const deleteOpen = computed({ get: () => !!deleting.value, set: v => { if (!v) d
               @click="toggleTemporary"
             />
           </UTooltip>
+          <UDropdownMenu :items="exportItems" :content="{ align: 'end' }">
+            <UTooltip text="Export chat">
+              <UButton icon="i-lucide-download" color="neutral" variant="ghost" size="sm" aria-label="Export chat" :disabled="!hasMessages" />
+            </UTooltip>
+          </UDropdownMenu>
           <UTooltip text="Settings">
             <UButton icon="i-lucide-settings" color="neutral" variant="ghost" size="sm" aria-label="Settings" @click="view = 'settings'" />
           </UTooltip>
@@ -249,7 +274,7 @@ const deleteOpen = computed({ get: () => !!deleting.value, set: v => { if (!v) d
             </div>
           </template>
         </UModal>
-        <ChatView :key="chatId" :chat-id="chatId" :initial-messages="initial" :temporary="temporary" @saved="onSaved" @branch="onBranch" />
+        <ChatView ref="chatView" :key="chatId" :chat-id="chatId" :initial-messages="initial" :temporary="temporary" @saved="onSaved" @branch="onBranch" />
       </div>
     </div>
   </UApp>

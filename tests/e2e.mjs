@@ -272,11 +272,14 @@ try {
     await prompt.press('Enter')
     reply = await waitForReply(panel, 8)
     answer = await reply.innerText()
+    await reply.hover()
     await reply.locator('[data-copy]').click()
     const copiedLabel = await reply.locator('[data-copy][aria-label="Copied"]').waitFor({ timeout: 2000 }).then(() => 'Copied', () => 'Copy')
+    const tip = await panel.locator('[role="tooltip"]').allInnerTexts()
+    const noLabel = !(await reply.locator('[data-copy]').innerText()).trim()
     const clip = await panel.evaluate(() => navigator.clipboard.readText()).catch(e => String(e))
     await panel.waitForTimeout(2300)
-    check('Copy shows Copied, then resets', copiedLabel === 'Copied' && /4 notes/.test(clip) && (await reply.locator('[data-copy]').getAttribute('aria-label')) === 'Copy', `${copiedLabel} · ${clip.slice(0, 60)}`)
+    check('Copy shows Copied in its tooltip (no label), then resets', copiedLabel === 'Copied' && tip.includes('Copied') && noLabel && /4 notes/.test(clip) && (await reply.locator('[data-copy]').getAttribute('aria-label')) === 'Copy', `${copiedLabel} · ${JSON.stringify(tip)} · ${clip.slice(0, 60)}`)
     check('always-allowed MCP tool runs without asking next time', mcp.notes.at(-2) === 'walk the dog' && mcp.notes.at(-1) === 'call the bank' && (await confirm.count()) === 0, answer.replace(/\s+/g, ' ').slice(0, 140))
   }
 
@@ -338,8 +341,7 @@ try {
     // Branch from a response: a new chat with the chat up to and including that response.
     const firstAnswer = panel.locator('article').nth(1)
     await firstAnswer.hover()
-    await firstAnswer.getByRole('button', { name: 'More actions' }).click()
-    await panel.getByRole('menuitem', { name: 'Branch in new chat' }).click()
+    await firstAnswer.getByRole('button', { name: 'Branch in new chat' }).click()
     await panel.locator('[data-chat-title]').getByText(/^Branch · /).waitFor()
     const branched = await panel.locator('article').evaluateAll(a => a.map(x => x.innerText.split('\n')[0]))
     check('branch from a response copies the chat up to it', branched.length === 2 && /How long/.test(branched[0]), JSON.stringify(branched))
@@ -382,11 +384,38 @@ try {
     // Retry asks again for that response.
     const before = await panel.locator('article').count()
     await panel.locator('article').last().hover()
-    await panel.locator('article').last().getByRole('button', { name: 'More actions' }).click()
-    await panel.getByRole('menuitem', { name: 'Retry' }).click()
+    await panel.locator('article').last().getByRole('button', { name: 'Retry' }).click()
     await panel.waitForFunction(() => document.querySelector('[data-chat-status]')?.dataset.chatStatus !== 'ready', null, { timeout: 5000 }).catch(() => {})
     await panel.waitForFunction(() => document.querySelector('[data-chat-status]')?.dataset.chatStatus === 'ready', null, { timeout: 60000 })
     check('retry replaces the response', (await panel.locator('article').count()) === before && /tabs open/.test(await panel.locator('article').last().innerText()))
+
+    // Export the chat: Markdown with each message, JSON with the messages as saved.
+    const exported = {}
+    for (const [format, name] of [['md', /Markdown/], ['json', /JSON/]]) {
+      await panel.getByRole('button', { name: 'Export chat' }).click()
+      const [file] = await Promise.all([panel.waitForEvent('download'), panel.getByRole('menuitem', { name }).click()])
+      exported[format] = { name: file.suggestedFilename(), body: (await (await file.createReadStream()).toArray()).join('') }
+    }
+    const json = JSON.parse(exported.json.body)
+    check('export as Markdown', exported.md.name === 'What tabs do I have open.md' && /^# What tabs do I have open\?/.test(exported.md.body) && /## You\n\nWhat tabs do I have open\?/.test(exported.md.body) && /> Tool `list_tabs` ran/.test(exported.md.body), exported.md.name)
+    check('export as JSON', exported.json.name === 'What tabs do I have open.json' && json.title === 'What tabs do I have open?' && json.messages.length === 2, `${json.messages.length} messages`)
+
+    // Scroll to the end stays above the prompt box, however tall it grows.
+    for (const q of ['How long does the cake bake?', 'What tabs do I have open?']) {
+      const n = await panel.locator('article').count()
+      await prompt.fill(q); await prompt.press('Enter')
+      await waitForReply(panel, n)
+    }
+    await panel.locator('[data-chat-scroll]').evaluate(el => el.scrollTo(0, 0))
+    await prompt.fill(Array.from({ length: 9 }, (_, i) => `line ${i + 1}`).join('\n'))
+    await panel.locator('[data-scroll-end]').waitFor({ timeout: 5000 })
+    const end = await panel.locator('[data-scroll-end]').boundingBox()
+    const box = await panel.locator('textarea').boundingBox()
+    check('scroll-to-end button stays above a tall prompt box', end && box && end.y + end.height <= box.y, `${end && Math.round(end.y + end.height)} vs ${box && Math.round(box.y)}`)
+    await panel.locator('[data-scroll-end]').click()
+    const reached = await panel.waitForFunction(() => { const el = document.querySelector('[data-chat-scroll]'); return el.scrollHeight - el.scrollTop - el.clientHeight < 2 }, null, { timeout: 5000 }).then(() => true, () => false)
+    check('scroll-to-end button scrolls to the end', reached)
+    await prompt.fill('')
   }
 
   // Sessions persist: the open chat survives Settings and a panel close/reopen.

@@ -118,3 +118,36 @@ export async function branchChat(messages: UIMessage[], from: string, model?: st
   await saveDraft(id, draft)
   return id
 }
+
+// Export a whole chat: Markdown to read or share, JSON with every message and tool call as saved.
+type ToolLike = { type: string, toolName?: string, input?: unknown, output?: unknown, errorText?: string, state?: string }
+const toolName = (p: ToolLike) => p.toolName ?? p.type.replace(/^tool-/, '')
+
+export function chatToMarkdown(title: string, messages: UIMessage[], model?: string) {
+  const lines = [`# ${title}`, '', `Exported ${new Date().toLocaleString()}${model ? ` · ${model}` : ''}`, '']
+  for (const m of stripImages(messages)) {
+    lines.push(m.role === 'user' ? '## You' : '## Assistant', '')
+    const tabs = (m.metadata as { tabs?: { title: string, url: string }[] } | undefined)?.tabs
+    if (tabs?.length) lines.push(`Attached: ${tabs.map(t => `[${t.title}](${t.url})`).join(', ')}`, '')
+    for (const p of m.parts) {
+      if (p.type === 'text') lines.push(p.text.trim(), '')
+      else if (p.type.startsWith('tool-') || p.type === 'dynamic-tool') {
+        const t = p as ToolLike
+        const what = t.state === 'output-error' ? `failed: ${t.errorText}` : t.state === 'output-denied' ? 'declined' : 'ran'
+        // Tab ids mean nothing outside this browser session, so they are left out.
+        const { tabId: _, ...input } = (t.input ?? {}) as Record<string, unknown>
+        lines.push(`> Tool \`${toolName(t)}\` ${what}${Object.keys(input).length ? ` with \`${JSON.stringify(input)}\`` : ''}`, '')
+      }
+    }
+  }
+  return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n'
+}
+
+export function chatToJson(title: string, messages: UIMessage[], model?: string) {
+  return JSON.stringify({ title, model, exportedAt: new Date().toISOString(), messages: stripImages(messages) }, null, 2) + '\n'
+}
+
+export function fileName(title: string, ext: string) {
+  const base = title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'chat'
+  return `${base}.${ext}`
+}

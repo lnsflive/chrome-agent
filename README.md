@@ -62,8 +62,10 @@ It can also use the tools of MCP servers you add, such as your own services.
   starts a chat that is pinned once it is saved.
 - **Message actions.** Hover a message for its toolbar. Your messages: **Copy**, **Branch in new
   chat** and **Edit**; sending an edit replaces the message and asks again, erasing what came after.
-  Responses: **Copy**, then **…** for **Retry** and **Branch in new chat**. A branch is a new chat
-  with the messages up to that point; branching from your message puts it in the prompt to change.
+  Responses: **Copy**, **Retry** and **Branch in new chat**. A branch is a new chat with the
+  messages up to that point; branching from your message puts it in the prompt to change.
+- **Export.** The download button saves the open chat as Markdown (messages and the tools each
+  answer used) or JSON (every message as saved, for scripts or a backup).
 - **Temporary chats.** The glasses button starts a chat that is never saved and is gone when you
   leave it; switching back returns you to the chat you were in.
 - **Attach any tab.** **@** opens a searchable list of open tabs. Attached tabs show as chips on
