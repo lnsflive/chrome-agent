@@ -146,7 +146,9 @@ export async function mcpApproval(server: string, name: string): Promise<Approva
     if (stored?.allowAll || await isStillAllowed(mcpToolKey(s.server.url, name))) return 'not-applicable'
     const tool = (await listMcpTools(s.server, s.token)).find(t => t.name === name)
     if (tool?.readOnly) return 'not-applicable'
-    if (await permissionMode() === 'manual') return ask()
+    const mode = await permissionMode()
+    if (mode === 'full') return 'not-applicable'
+    if (mode === 'manual') return ask()
     const risk = tool ? toolRisk(name, { destructiveHint: tool.destructive }) : 'the server does not list this tool'
     return risk ? paused(risk) : 'not-applicable'
   } catch {
@@ -164,7 +166,9 @@ export async function pageApproval(tabId: number, url: string, name: string, fra
     if (matches.length !== 1) return ask()
     const annotations = matches[0]!.annotations as { readOnlyHint?: unknown, destructiveHint?: unknown } | undefined
     if (annotations?.readOnlyHint === true) return 'not-applicable'
-    if (await permissionMode() === 'manual') return ask()
+    const mode = await permissionMode()
+    if (mode === 'full') return 'not-applicable'
+    if (mode === 'manual') return ask()
     const risk = toolRisk(name, annotations)
     return risk ? paused(risk) : 'not-applicable'
   } catch {
@@ -175,7 +179,10 @@ export async function pageApproval(tabId: number, url: string, name: string, fra
 // Clicking, typing and key presses: every one waits in manual mode (there is no "Always allow"
 // for them); in auto mode only sending, submitting and risky-sounding controls wait.
 export async function inputApproval(a: Partial<InputAction>): Promise<Approval> {
-  if (await permissionMode() === 'manual' || validateAction(a)) return ask()
+  const mode = await permissionMode()
+  if (mode === 'manual' || validateAction(a)) return ask()
+  // Full access runs everything; password and payment fields are still refused when it runs.
+  if (mode === 'full') return 'not-applicable'
   const element = a.tabId !== undefined && a.ref !== undefined ? await describeTarget(a.tabId, a.ref).catch(() => null) : null
   if (!element && a.action !== 'type') return paused('the element could not be checked')
   if (element?.blocked && a.action === 'type') return ask()

@@ -3,10 +3,12 @@ import { computed } from 'vue'
 import { saveSettings, settings } from '../lib/settings'
 
 // Auto (the default) runs actions on its own and pauses on anything that sends, deletes, pays and
-// the like. Manual asks before every action that can change a page or a service.
+// the like. Manual asks before every action that can change a page or a service. Full access never
+// asks.
 const MODES = {
   manual: { label: 'Manual', icon: 'i-lucide-hand', description: 'Asks before every click, type, page action or tool that can change something.' },
-  auto: { label: 'Auto', icon: 'i-lucide-fast-forward', description: 'Runs on its own and pauses to ask if anything looks unsafe, like sending, deleting or paying.' }
+  auto: { label: 'Auto', icon: 'i-lucide-fast-forward', description: 'Runs on its own and pauses to ask if anything looks unsafe, like sending, deleting or paying.' },
+  full: { label: 'Full access', icon: 'i-lucide-shield-off', description: 'Runs everything without asking, including sending and deleting. Password and payment fields are still refused.' }
 } as const
 
 const mode = computed(() => settings.value.permissionMode ?? 'auto')
@@ -36,7 +38,7 @@ const items = computed(() => [
         :icon="MODES[mode].icon"
         :label="MODES[mode].label"
         trailing-icon="i-lucide-chevron-down"
-        color="neutral"
+        :color="mode === 'full' ? 'warning' : 'neutral'"
         variant="ghost"
         size="sm"
         aria-label="Permission mode"

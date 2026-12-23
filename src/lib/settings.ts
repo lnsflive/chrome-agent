@@ -20,8 +20,8 @@ export interface Settings {
   // Actions the user chose "Always allow" for; see permissions.ts.
   allowedTools: string[]
   // auto: actions run on their own and pause only when one looks unsafe; manual: every action
-  // that can change something waits for Run. See permissions.ts.
-  permissionMode: 'auto' | 'manual'
+  // that can change something waits for Run; full: nothing waits. See permissions.ts.
+  permissionMode: 'auto' | 'manual' | 'full'
 }
 
 const DEFAULTS: Settings = { providers: [], providerId: null, model: null, systemPrompt: '', mcpServers: [], allowedTools: [], permissionMode: 'auto' }

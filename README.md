@@ -85,8 +85,9 @@ It can also use the tools of MCP servers you add, such as your own services.
   says why when something looks unsafe: typing and then pressing Enter, pressing Enter, clicking a
   submit button or a control named like delete, clear, send, pay, buy, publish or sign out, a tool
   that says it is destructive or is named that way, or an element it could not check. **Manual**
-  asks before every action that can change something. Read-only tools never ask, and password and
-  payment fields are refused in both modes.
+  asks before every action that can change something. **Full access** never asks, including for
+  sending and deleting, and the picker turns amber while it is on. Read-only tools never ask, and
+  password and payment fields are refused in every mode.
 - **Click and type.** When a page offers no WebMCP action, the model can click a control, type
   into a field (inputs, React-style fields, contenteditable composers like chat apps), pick an
   option, or press a key such as Enter. Reading a tab lists its visible controls by number, and
@@ -227,7 +228,8 @@ offers no **Always allow**, sends a message through a contenteditable composer w
 into a field that listens for input events, does nothing after **Decline**, cannot run on a
 password field, and is refused once the tab has navigated. The permission mode defaults to Auto and is saved; in
 Auto, typing runs without a card, while sending, a button named Clear and similar pause with the
-reason, and a non-destructive MCP tool runs at once. The rest of the run uses Manual. The shop page uses Chrome's API when it is enabled and a
+reason, and a non-destructive MCP tool runs at once; Full access sends without a card and still
+refuses a password field. The rest of the run uses Manual. The shop page uses Chrome's API when it is enabled and a
 stand-in with the same shape otherwise. It also checks model discovery, that the key is stored but never
 displayed, and that chats are saved. Set `CA_CHROME` to choose the browser binary. Screenshots
 from the run are written to `.probe/`.

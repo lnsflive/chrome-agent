@@ -204,14 +204,24 @@ function pendingInput(part: ToolPart) {
   const id = part.approval.id
   if (!(id in targets.value)) {
     targets.value[id] = 'loading'
-    if (input.tabId !== undefined && input.ref !== undefined)
-      describeTarget(input.tabId, input.ref).then(t => { targets.value[id] = t }).catch(() => { targets.value[id] = null })
-    else targets.value[id] = null
+    // Pages like chat apps rebuild an element right after a send, so a miss is retried for a few
+    // seconds while the card is open before it says the element is gone.
+    const look = (tries: number) => {
+      if (input.tabId === undefined || input.ref === undefined) { targets.value[id] = null; return }
+      describeTarget(input.tabId, input.ref).catch(() => null).then(t => {
+        if (t || tries <= 0 || !(id in targets.value)) { targets.value[id] = t; return }
+        setTimeout(() => look(tries - 1), 700)
+      })
+    }
+    look(5)
   }
   const tabId = input.tabId
   if (tabId !== undefined && !(tabId in tabTitles.value)) {
     tabTitles.value[tabId] = `tab ${tabId}`
-    chrome.tabs.get(tabId).then(t => { tabTitles.value[tabId] = t.title || t.url || `tab ${tabId}` }).catch(() => {})
+    const title = (tries: number) => chrome.tabs.get(tabId)
+      .then(t => { if (t.title || t.url) tabTitles.value[tabId] = t.title || t.url!; else throw new Error('no title yet') })
+      .catch(() => { if (tries > 0) setTimeout(() => title(tries - 1), 700) })
+    title(5)
   }
   const target = targets.value[id]
   const element = target === 'loading' ? 'element…' : target ? `${target.name || target.tag}` : `element ${input.ref} (no longer on the page)`

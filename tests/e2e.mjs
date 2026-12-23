@@ -139,7 +139,7 @@ try {
     await modeButton.click()
     await panel.getByRole('menuitemcheckbox', { name: new RegExp(label) }).click()
     await panel.keyboard.press('Escape')
-    await panel.waitForFunction(m => document.querySelector('[data-permission-mode]')?.getAttribute('data-permission-mode') === m, label.toLowerCase())
+    await panel.waitForFunction(m => document.querySelector('[data-permission-mode]')?.getAttribute('data-permission-mode') === m, label.split(' ')[0].toLowerCase())
   }
   check('permission mode defaults to Auto', (await modeButton.getAttribute('data-permission-mode')) === 'auto' && /Auto/.test(await modeButton.innerText()))
   await modeButton.click()
@@ -447,6 +447,17 @@ try {
     await prompt.press('Enter')
     reply = await waitForReply(panel, 6)
     check('Auto runs a non-destructive MCP tool without asking', mcp.notes.length === before + 1 && !(await panel.locator('[data-mcp-confirm]').count()), (await reply.innerText()).slice(0, 80))
+    // Full access: sending and a risky-sounding button run without a card; password still refused.
+    await setMode('Full access')
+    check('Full access is shown as a warning', (await modeButton.innerText()).includes('Full access'))
+    await prompt.fill('Type "From full access" into the message and send')
+    await prompt.press('Enter')
+    reply = await waitForReply(panel, 8)
+    check('Full access sends without asking', (await logged()) === 2 && !(await card.count()), String(await logged()))
+    await prompt.fill('Type "hunter2" into the password')
+    await prompt.press('Enter')
+    reply = await waitForReply(panel, 10)
+    check('Full access still refuses password fields', (await room.locator('input[type=password]').inputValue()) === '' && /did not work|never allowed/i.test(await reply.innerText()), (await reply.innerText()).slice(0, 100))
     await room.close()
     await setMode('Manual')
   }
