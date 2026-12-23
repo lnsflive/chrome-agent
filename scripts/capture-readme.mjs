@@ -82,7 +82,6 @@ try {
   await prompt.press('Enter')
   await reply(panel, 0)
   await trip.bringToFront()
-  await shot(panel, 'current-tab')
 
   // Attach another tab with @ and ask about it.
   await panel.getByRole('button', { name: 'Attach tabs' }).click()
@@ -93,8 +92,21 @@ try {
   await prompt.press('Enter')
   await reply(panel, 2)
   await trip.bringToFront()
-  await panel.locator('[data-chat-scroll]').evaluate(el => el.scrollTo(0, el.scrollHeight))
+  // One capture for both: the current-tab answer above, the attached tab and screenshot answer below.
+  // The panel is made tall enough for both, then put back.
+  await panel.setViewportSize({ width: W, height: 1040 })
+  await panel.locator('[data-chat-scroll]').evaluate(el => el.scrollTo(0, 0))
   await shot(panel, 'answer')
+  await panel.setViewportSize({ width: W, height: H })
+
+  // Saved sessions: a second chat, then the history panel listing both.
+  await panel.getByRole('button', { name: 'New chat' }).click()
+  await prompt.fill('What tabs do I have open?')
+  await prompt.press('Enter')
+  await reply(panel, 0)
+  await panel.getByRole('button', { name: 'Chat history' }).click()
+  await panel.locator('[data-chat-list] li').nth(1).waitFor()
+  await shot(panel, 'sessions')
 } finally {
   await ctx.close(); site.close(); mock.server.close(); rmSync(profile, { recursive: true, force: true })
 }

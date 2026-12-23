@@ -7,6 +7,8 @@ export interface ChatSummary {
   title: string
   updatedAt: number
   model?: string
+  // A title the user gave it; otherwise it is taken from the first message.
+  renamed?: boolean
 }
 
 const INDEX = 'chats'
@@ -35,13 +37,54 @@ export function titleFrom(messages: UIMessage[]) {
 
 export async function saveChat(id: string, messages: UIMessage[], model?: string) {
   if (!messages.length) return
-  const index = (await listChats()).filter(c => c.id !== id)
-  index.push({ id, title: titleFrom(messages), updatedAt: Date.now(), model })
+  const all = await listChats()
+  const previous = all.find(c => c.id === id)
+  const index = all.filter(c => c.id !== id)
+  index.push({
+    id,
+    title: previous?.renamed ? previous.title : titleFrom(messages),
+    renamed: previous?.renamed,
+    updatedAt: Date.now(),
+    model: model ?? previous?.model
+  })
   await chrome.storage.local.set({ [key(id)]: stripImages(messages), [INDEX]: index })
+}
+
+export async function renameChat(id: string, title: string) {
+  const index = await listChats()
+  const chat = index.find(c => c.id === id)
+  if (!chat || !title.trim()) return
+  chat.title = title.trim().slice(0, 80)
+  chat.renamed = true
+  await chrome.storage.local.set({ [INDEX]: index })
+}
+
+// What was typed but not sent, per chat, so it survives closing the panel. Temporary chats keep none.
+const draftKey = (id: string) => `draft:${id}`
+export async function saveDraft(id: string, text: string) {
+  if (text) await chrome.storage.local.set({ [draftKey(id)]: text })
+  else await chrome.storage.local.remove(draftKey(id))
+}
+export async function loadDraft(id: string): Promise<string> {
+  const { [draftKey(id)]: text = '' } = await chrome.storage.local.get(draftKey(id))
+  return typeof text === 'string' ? text : ''
+}
+
+// The chat the panel had open, saved or still new, so closing and reopening the panel comes back
+// to it. A temporary chat is never remembered.
+const OPEN = 'openChat'
+export async function rememberOpen(id: string | null) {
+  if (id) await chrome.storage.local.set({ [OPEN]: id })
+  else await chrome.storage.local.remove(OPEN)
+}
+export async function lastOpen(): Promise<string | null> {
+  const { [OPEN]: id } = await chrome.storage.local.get(OPEN)
+  return typeof id === 'string' ? id : null
 }
 
 export async function deleteChat(id: string) {
   const index = (await listChats()).filter(c => c.id !== id)
-  await chrome.storage.local.remove(key(id))
+  await chrome.storage.local.remove([key(id), draftKey(id)])
   await chrome.storage.local.set({ [INDEX]: index })
+  if (await lastOpen() === id) await rememberOpen(null)
 }

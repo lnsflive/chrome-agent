@@ -7,16 +7,25 @@ import { createTransport } from '../lib/agent'
 import { allow, mcpToolKey, pageToolKey } from '../lib/permissions'
 import { keys, settings } from '../lib/settings'
 import type { TabInfo } from '../lib/tabs'
-import { saveChat } from '../lib/history'
+import { loadDraft, saveChat, saveDraft } from '../lib/history'
 import TabPicker from './TabPicker.vue'
 import ModelPicker from './ModelPicker.vue'
 import ChatMarkdown from './ChatMarkdown.vue'
 
-const props = defineProps<{ chatId: string, initialMessages: UIMessage[] }>()
+// A temporary chat is never saved: it is gone when you start another chat or close the panel.
+const props = defineProps<{ chatId: string, initialMessages: UIMessage[], temporary?: boolean }>()
 const emit = defineEmits<{ saved: [] }>()
 
 
 const input = ref('')
+// A normal chat keeps what you typed: restored when the chat opens, saved as you type.
+if (!props.temporary) loadDraft(props.chatId).then(text => { if (!input.value) input.value = text })
+let draftTimer: ReturnType<typeof setTimeout> | undefined
+watch(input, text => {
+  if (props.temporary) return
+  clearTimeout(draftTimer)
+  draftTimer = setTimeout(() => saveDraft(props.chatId, text), 250)
+})
 const attached = ref<TabInfo[]>([])
 
 const provider = computed(() => settings.value.providers.find(p => p.id === settings.value.providerId))
@@ -45,6 +54,7 @@ function makeChat() {
     // After the user answers a page-action confirmation, continue the same reply.
     sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
     onFinish: async () => {
+      if (props.temporary) return
       await saveChat(props.chatId, chat.value!.messages, settings.value.model ?? undefined)
       emit('saved')
     }
@@ -62,6 +72,8 @@ function send(text = input.value) {
   sending = [...attached.value]
   const tabs = sending.map(({ id, title, url, favIconUrl }) => ({ id, title, url, favIconUrl }))
   chat.value!.sendMessage({ text: text.trim(), metadata: tabs.length ? { tabs } : undefined })
+  // Saved at once, so closing the panel before the reply finishes keeps the question.
+  if (!props.temporary) saveChat(props.chatId, chat.value!.messages, settings.value.model ?? undefined).then(() => emit('saved'))
   input.value = ''
   attached.value = []
 }
@@ -157,7 +169,11 @@ async function copy(m: UIMessage) {
 <template>
   <div class="flex flex-col flex-1 min-h-0" :data-chat-status="status">
     <div v-if="!messages.length" class="flex-1 flex flex-col justify-center gap-4 px-4">
-      <div class="space-y-1">
+      <div v-if="temporary" class="space-y-1 text-center" data-temporary-chat>
+        <h2 class="text-lg font-semibold">Temporary chat</h2>
+        <p class="text-sm text-muted">This chat won't appear in your history, and it is gone when you close the panel or start another chat.</p>
+      </div>
+      <div v-else class="space-y-1">
         <h2 class="text-lg font-semibold">What can I help with?</h2>
         <p class="text-sm text-muted">I can read your current tab, any open tab, take screenshots, and run actions a site offers once you confirm them.</p>
       </div>

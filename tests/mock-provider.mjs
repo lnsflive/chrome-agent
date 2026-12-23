@@ -46,7 +46,8 @@ function plan(body) {
     return { answer: ran?.result ? `Done. Cart now has ${ran.result.count} items.` : 'The action was not run.' }
   }
   // MCP server tools: look them up, then call the read-only list or the note writer.
-  if (/notes?\b/i.test(question)) {
+  // "What notes do I have?", "Add a note: …"; not "release notes" in a question about a page.
+  if (/\b(my|what|a) notes?\b/i.test(question)) {
     if (!called.includes('mcp_tools')) return { tool: 'mcp_tools', args: {} }
     const listed = parse(results.at(0))
     const server = listed?.servers?.[0]

@@ -27,9 +27,9 @@
 
 <table>
   <tr>
-    <td><a href="docs/screenshots/current-tab.png"><img src="docs/readme/screenshots/current-tab.png" width="160" alt="Chrome Agent summarizing the itinerary in the current tab after reading the page"></a></td>
     <td><a href="docs/screenshots/attach-tab.png"><img src="docs/readme/screenshots/attach-tab.png" width="160" alt="A second open tab attached to the prompt as a chip"></a></td>
-    <td><a href="docs/screenshots/answer.png"><img src="docs/readme/screenshots/answer.png" width="160" alt="An answer about the attached release notes after reading the page and taking a screenshot"></a></td>
+    <td><a href="docs/screenshots/answer.png"><img src="docs/readme/screenshots/answer.png" width="160" alt="Answers about the current tab and an attached tab, after reading the pages and taking a screenshot"></a></td>
+    <td><a href="docs/screenshots/sessions.png"><img src="docs/readme/screenshots/sessions.png" width="160" alt="Saved chats in the history panel, each with rename and delete"></a></td>
     <td><a href="docs/screenshots/models.png"><img src="docs/readme/screenshots/models.png" width="160" alt="Model picker listing models discovered from the provider"></a></td>
     <td><a href="docs/screenshots/settings.png"><img src="docs/readme/screenshots/settings.png" width="160" alt="Adding a provider with a base URL and a masked API key"></a></td>
   </tr>

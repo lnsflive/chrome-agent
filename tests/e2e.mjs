@@ -316,9 +316,64 @@ try {
 
   const chats = await sw.evaluate(async () => (await chrome.storage.local.get('chats')).chats?.length ?? 0)
   check('chats saved to history', chats === models.length + 3, `${chats} saved`)
+
+  // Sessions persist: the open chat survives Settings and a panel close/reopen.
+  {
+    const lastAnswer = await panel.locator('article').last().innerText()
+    await panel.getByRole('button', { name: 'Settings' }).click()
+    await panel.getByRole('button', { name: 'Back' }).click()
+    check('chat kept after visiting Settings', (await panel.locator('article').last().innerText()) === lastAnswer)
+    const reopened = await ctx.newPage()
+    await reopened.setViewportSize({ width: 420, height: 800 })
+    await reopened.goto(`chrome-extension://${id}/sidepanel.html`)
+    await reopened.locator('article').first().waitFor({ timeout: 10000 }).catch(() => {})
+    check('closing and reopening the panel returns to the open chat, with its messages', (await reopened.locator('article').last().innerText().catch(() => '')) === lastAnswer)
+
+    // Rename from the history list; the name sticks after another reply.
+    await reopened.getByRole('button', { name: 'Chat history' }).click()
+    const title = (await reopened.locator('[data-chat-list] li').first().locator('p').first().innerText()).trim()
+    await reopened.getByRole('button', { name: `Rename ${title}` }).click()
+    await reopened.locator('input[data-rename-input]').fill('Shopping notes')
+    await reopened.keyboard.press('Enter')
+    await reopened.locator('[data-chat-list]').getByText('Shopping notes').waitFor()
+    await reopened.keyboard.press('Escape')
+    check('chat renamed', (await reopened.locator('[data-chat-title]').innerText()) === 'Shopping notes')
+    await reopened.close()
+
+    // A message typed in a new chat survives closing the panel, and going temporary and back.
+    await panel.getByRole('button', { name: 'New chat' }).click()
+    await panel.getByPlaceholder(/Ask about/).fill('half-typed question')
+    await panel.waitForTimeout(400)
+    const again = await ctx.newPage()
+    await again.goto(`chrome-extension://${id}/sidepanel.html`)
+    check('typed message survives closing the panel', (await again.getByPlaceholder(/Ask about/).inputValue({ timeout: 10000 })) === 'half-typed question')
+    await again.close()
+
+    // A temporary chat starts empty, is answered but never saved, and the panel does not come back to it.
+    await recipe.bringToFront()
+    await panel.getByRole('button', { name: 'Temporary chat' }).click()
+    await panel.locator('[data-temporary-chat]').waitFor()
+    check('going temporary clears the message box', (await panel.getByPlaceholder(/Ask about/).inputValue()) === '')
+    const before = await sw.evaluate(async () => (await chrome.storage.local.get('chats')).chats.length)
+    const prompt = panel.getByPlaceholder(/Ask about/)
+    await prompt.fill('How long does the cake bake?')
+    await prompt.press('Enter')
+    const temp = await waitForReply(panel, 0)
+    const saved = await sw.evaluate(async () => (await chrome.storage.local.get(null)))
+    check('temporary chat answers but is not saved', /38/.test(await temp.innerText()) && saved.chats.length === before && !Object.keys(saved).some(k => k.startsWith('draft:') && saved[k] !== 'half-typed question'), `${saved.chats.length} saved`)
+    await panel.screenshot({ path: `${out}/12-temporary.png`, timeout: 5000 }).catch(() => {})
+    // Reopening the panel never lands in a temporary chat.
+    const fresh = await ctx.newPage()
+    await fresh.goto(`chrome-extension://${id}/sidepanel.html`)
+    await fresh.getByRole('button', { name: 'Temporary chat' }).waitFor()
+    check('reopening the panel leaves the temporary chat behind', (await fresh.getByPlaceholder(/Ask about/).inputValue()) === 'half-typed question' && !(await fresh.locator('[data-temporary-chat]').count()))
+    await fresh.close()
+    await panel.getByRole('button', { name: 'Leave temporary chat' }).click()
+    check('leaving temporary chat restores the chat and what was typed', !(await panel.locator('article').count()) && (await panel.getByPlaceholder(/Ask about/).inputValue()) === 'half-typed question')
+  }
   await panel.getByRole('button', { name: 'Chat history' }).click()
   await panel.waitForTimeout(500)
-  await panel.screenshot({ path: `${out}/07-history.png` })
+  await panel.screenshot({ path: `${out}/07-history.png`, timeout: 5000 }).catch(() => {}) // headless capture of the open slideover sometimes hangs; it is a debugging aid only
 } catch (e) {
   check('run completed', false, e.message.split('\n')[0])
   await ctx.pages().at(-1)?.screenshot({ path: `${out}/error.png` }).catch(() => {})
