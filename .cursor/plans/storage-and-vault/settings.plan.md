@@ -98,6 +98,7 @@ during conversion and a clear retry path. Disable conflicting controls until con
 
 Exercise 320 px and 480 px widths, light and dark themes, keyboard-only navigation, long lists,
 empty first run, two panels, a streaming reply, temporary chat and unsaved drafts. Check no
-horizontal scrolling, obscured actions or duplicate Settings entry. Update shared navigation in
-`tests/e2e.mjs` and `scripts/capture-readme.mjs`, including Back steps and section selectors.
+horizontal scrolling, obscured actions or duplicate Settings entry. Browser suites and
+`scripts/capture-readme.mjs` navigate through `tests/settings-nav.mjs`; `tests/e2e-settings.mjs`
+covers these checks and writes review screenshots to `.probe/settings/`.
 Use synthetic examples for screenshots. Include the sidebar footer, index, Vault and lock states.

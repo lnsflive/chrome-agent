@@ -13,10 +13,10 @@ todos:
     status: completed
   - id: settings-in-sidebar
     content: "Move Settings into the fixed sidebar footer and implement the index, section navigation and existing editors from the Settings design."
-    status: pending
+    status: completed
   - id: settings-e2e
     content: "Update navigation helpers and verify onboarding, permissions, chat continuity and narrow-panel layout."
-    status: pending
+    status: completed
   - id: vault-store
     content: "Implement profile-wide named Env and Secret entries with session or remembered persistence in src/lib/vault.ts."
     status: pending
@@ -66,9 +66,11 @@ the bottom of the chat sidebar. Users can recover from save failures and choose 
 
 ## Current state
 
-2026-12-23 on `main`, committed locally, not pushed. Storage is done: per-record layout,
-migration, the save failure banner and recovery. Verification: `pnpm test` 33 pass,
-`node tests/e2e-storage.mjs` 39 pass, `pnpm e2e` 78 pass. Next todo: `settings-in-sidebar`.
+2026-12-23 on `main`, committed locally, not pushed. Storage and Settings are done. Settings opens
+from the sidebar footer onto an index (Providers, MCP servers, Permissions, Instructions) with
+section screens and editors; Vault and Passphrase rows arrive with their screens. Verification:
+`pnpm build`, `pnpm test` 33 pass, `pnpm e2e` 78 + 39 + 44 pass (`tests/e2e-settings.mjs` is the
+Settings suite). Next todo: `vault-store`.
 
 Read the [product baseline](reference/product.plan.md), [storage design and results](storage-and-vault/storage.plan.md),
 [Settings design and wireframes](storage-and-vault/settings.plan.md) and
@@ -92,6 +94,13 @@ per record, tombstones or explicit removal, and tracked writes reported through 
 Follow the [screen-by-screen design](storage-and-vault/settings.plan.md). Keep the chat mounted,
 first-run provider setup reachable and the composer mode picker in sync. Preserve existing tool
 grants, server controls and instructions. Verify each new section as it lands.
+
+The screen stack is `src/components/SettingsPanel.vue`; each section or editor is a component in
+`src/components/settings/` that exposes `dirty` (and `saving` for editors) so Back can ask before
+discarding and a save is not mistaken for a removal in another panel. Mode labels and saving live
+in `src/lib/modes.ts`, shared with the composer picker. Browser suites and the screenshot script
+reach Settings through `tests/settings-nav.mjs`. Vault and Passphrase add a row to the index, a
+section component and a case in `tests/e2e-settings.mjs`.
 
 ## Portable vault
 

@@ -4,6 +4,7 @@
 // panels showing the same state. Run after `pnpm build`: node tests/e2e-storage.mjs
 import { chromium } from 'playwright-core'
 import { replies, startMockMcp, startMockProvider } from './mock-provider.mjs'
+import { closeSettings, openSettings, settingsSection } from './settings-nav.mjs'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -122,14 +123,14 @@ try {
   one = await ctx.newPage()
   await one.setViewportSize({ width: 420, height: 800 })
   await one.goto(`chrome-extension://${extId}/sidepanel.html`)
-  await one.getByRole('button', { name: 'Add', exact: true }).click()
+  await one.getByRole('button', { name: 'Add provider' }).click()
   await one.getByRole('menuitem', { name: 'Custom / gateway' }).click()
   await one.getByPlaceholder('My gateway').fill('Test gateway')
   await one.getByPlaceholder('https://api.openai.com/v1').fill(mock.url)
   await one.getByPlaceholder('sk-…').fill('mock-key-not-secret')
   await one.getByRole('button', { name: 'Save' }).click()
   await one.getByText('Test gateway').first().waitFor()
-  await one.getByRole('button', { name: 'Back' }).click()
+  await closeSettings(one)
   await one.getByRole('button', { name: 'Choose model' }).click()
   await one.getByRole('option', { name: /^demo-claude/ }).click()
   await one.evaluate(FAULTS)
@@ -146,9 +147,9 @@ try {
     await banner(one).getByRole('button', { name: 'Retry' }).click()
     await until('retry finished', async () => !(await banner(one).getByRole('button', { name: /Retrying/ }).count()))
     check('sustained failure: Retry while still failing keeps the banner and stores nothing', await banner(one).isVisible() && !(await storedChat(id)))
-    await one.getByRole('button', { name: 'Settings' }).click()
+    await openSettings(one)
     check('sustained failure: one banner shows over Settings', (await banner(one).count()) === 1 && await banner(one).isVisible())
-    await one.getByRole('button', { name: 'Back' }).click()
+    await closeSettings(one)
     check('sustained failure: the chat survives a trip to Settings', (await one.locator('article').count()) === 2 && (await chatIdOf(one)) === id)
     await newChat(one)
     check('sustained failure: switching chats leaves the banner up', await banner(one).isVisible())
@@ -270,8 +271,8 @@ try {
 
   // --- 4. Settings editors keep unsaved edits after a failed save -----------------------------------
   {
-    await one.getByRole('button', { name: 'Settings' }).click()
-    await one.getByRole('button', { name: 'Edit' }).first().click()
+    await openSettings(one, 'providers')
+    await one.getByRole('button', { name: 'Edit Test gateway' }).click()
     await one.getByPlaceholder('My gateway').fill('Renamed gateway')
     await faults(one, 'fail', 'local', 'set', '^provider:')
     await one.getByRole('button', { name: 'Save' }).click()
@@ -286,6 +287,7 @@ try {
     check('provider editor: saving again from the editor stores the edit and clears the notice', JSON.stringify(renamed) === '["Renamed gateway"]' && !(await banner(one).count()), JSON.stringify(renamed))
 
     // MCP server editor, failure in session storage (token not remembered).
+    await settingsSection(one, 'mcp')
     await one.getByRole('button', { name: 'Add MCP server' }).click()
     await one.getByPlaceholder('my-service').fill('notes')
     await one.getByPlaceholder('https://example.com/mcp').fill(mcp.url)
@@ -306,17 +308,18 @@ try {
     check('MCP editor: saving again stores the server with its token in session storage only', saved.name === 'notes' && saved.session && !saved.local && !(await banner(one).count()), JSON.stringify(saved))
 
     // Instructions: a failed save keeps the text in the box.
+    await settingsSection(one, 'instructions')
     const box = one.getByPlaceholder(/Added to every conversation/)
     await faults(one, 'fail', 'local', 'set', '^pref:systemPrompt$')
     await box.fill('Answer briefly.')
-    await box.blur()
+    await one.getByRole('button', { name: 'Save', exact: true }).click()
     await banner(one).waitFor()
     check('instructions: a failed save keeps the typed text', (await box.inputValue()) === 'Answer briefly.' && /Custom instructions/.test(await banner(one).innerText()), `${await box.inputValue()} | ${await banner(one).innerText()}`)
     await faults(one, 'clear')
     await banner(one).getByRole('button', { name: 'Retry' }).click()
     await banner(one).waitFor({ state: 'hidden' })
     check('instructions: Retry stores them', (await sw.evaluate(async () => (await chrome.storage.local.get('pref:systemPrompt'))['pref:systemPrompt'])) === 'Answer briefly.')
-    await one.getByRole('button', { name: 'Back' }).click()
+    await closeSettings(one)
   }
 
   // --- 5. Two panels: both show each other's changes, and a delete is final everywhere --------------
@@ -328,19 +331,19 @@ try {
     await one.getByRole('menuitemcheckbox', { name: /Full access/ }).click()
     await one.keyboard.press('Escape')
     await until('panel one write held', () => faults(one, 'held', 'mode'))
-    await two.getByRole('button', { name: 'Settings' }).click()
+    await openSettings(two, 'instructions')
     const box = two.getByPlaceholder(/Added to every conversation/)
     await box.fill('Use metric units.')
-    await box.blur()
+    await two.getByRole('button', { name: 'Save', exact: true }).click()
     await until('panel two saved', async () => (await sw.evaluate(async () => (await chrome.storage.local.get('pref:systemPrompt'))['pref:systemPrompt'])) === 'Use metric units.')
     await faults(one, 'open', 'mode')
     await until('both panels show both changes', async () =>
       (await one.locator('[data-permission-mode]').getAttribute('data-permission-mode')) === 'full' &&
       (await two.locator('[data-permission-mode]').getAttribute('data-permission-mode')) === 'full')
-    await one.getByRole('button', { name: 'Settings' }).click()
+    await openSettings(one, 'instructions')
     check('two panels: overlapping settings changes are both kept and both panels show them', (await one.getByPlaceholder(/Added to every conversation/).inputValue()) === 'Use metric units.')
-    await one.getByRole('button', { name: 'Back' }).click()
-    await two.getByRole('button', { name: 'Back' }).click()
+    await closeSettings(one)
+    await closeSettings(two)
 
     // A rename in one panel shows in the other.
     const shared = await newChat(one)

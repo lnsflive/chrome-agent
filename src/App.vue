@@ -10,6 +10,8 @@ import { forget, track, unsavedChats, unsavedDrafts } from './lib/saves'
 import SaveFailures from './components/SaveFailures.vue'
 
 const view = ref<'chat' | 'settings'>('chat')
+// Settings opens on its index, or on Providers when there is no provider yet (first run).
+const settingsStart = ref<'index' | 'providers'>('index')
 const chatId = ref<string>(crypto.randomUUID())
 const temporary = ref(false)
 const initial = shallowRef<UIMessage[]>([])
@@ -36,8 +38,22 @@ onMounted(async () => {
     chatId.value = last
   } else remember(chatId.value)
   ready.value = true
-  if (!settings.value.providers.length) view.value = 'settings'
+  if (!settings.value.providers.length) openSettings('providers')
 })
+
+// Settings lives at the foot of the sidebar. The drawer closes first; leaving Settings returns focus
+// to the sidebar toggle in the chat header.
+const sidebarToggle = ref<{ $el: HTMLElement } | null>(null)
+function openSettings(start: 'index' | 'providers' = 'index') {
+  historyOpen.value = false
+  settingsStart.value = start
+  view.value = 'settings'
+}
+async function closeSettings() {
+  view.value = 'chat'
+  await nextTick()
+  sidebarToggle.value?.$el.focus()
+}
 
 function newChat(asTemporary = false, pinned = false) {
   initial.value = []
@@ -182,7 +198,7 @@ const deleteOpen = computed({ get: () => !!deleting.value, set: v => { if (!v) d
   <UApp :toaster="{ position: 'top-center' }">
     <div v-if="loaded && ready" class="h-dvh flex flex-col bg-default">
       <SaveFailures :chat-id="temporary ? null : chatId" @export="exportChat('json')" @retried="refreshHistory" />
-      <SettingsPanel v-if="view === 'settings'" @close="view = 'chat'" />
+      <SettingsPanel v-if="view === 'settings'" :start="settingsStart" @close="closeSettings" />
       <!-- The chat stays mounted while Settings is open, so a reply keeps streaming and nothing is lost. -->
       <div v-show="view === 'chat'" class="flex flex-col flex-1 min-h-0">
         <header class="flex items-center gap-1 px-2 h-12 border-b border-default shrink-0">
@@ -190,7 +206,7 @@ const deleteOpen = computed({ get: () => !!deleting.value, set: v => { if (!v) d
             <UButton icon="i-lucide-square-pen" color="neutral" variant="ghost" size="sm" aria-label="New chat" @click="newChat()" />
           </UTooltip>
           <UTooltip text="Toggle sidebar">
-            <UButton icon="i-lucide-panel-left" color="neutral" variant="ghost" size="sm" aria-label="Toggle sidebar" :aria-expanded="historyOpen" @click="refreshHistory(); historyOpen = !historyOpen" />
+            <UButton ref="sidebarToggle" icon="i-lucide-panel-left" color="neutral" variant="ghost" size="sm" aria-label="Toggle sidebar" :aria-expanded="historyOpen" @click="refreshHistory(); historyOpen = !historyOpen" />
           </UTooltip>
 
           <!-- The open chat's title, and its actions. A new or temporary chat has none yet. -->
@@ -231,12 +247,9 @@ const deleteOpen = computed({ get: () => !!deleting.value, set: v => { if (!v) d
               <UButton icon="i-lucide-download" color="neutral" variant="ghost" size="sm" aria-label="Export chat" :disabled="!hasMessages" />
             </UTooltip>
           </UDropdownMenu>
-          <UTooltip text="Settings">
-            <UButton icon="i-lucide-settings" color="neutral" variant="ghost" size="sm" aria-label="Settings" @click="view = 'settings'" />
-          </UTooltip>
         </header>
 
-        <USlideover v-model:open="historyOpen" side="left" :ui="{ content: 'max-w-72', header: 'hidden', body: 'p-2 sm:p-2' }" title="Chats" description="Pinned and recent chats">
+        <USlideover v-model:open="historyOpen" side="left" :ui="{ content: 'max-w-72', header: 'hidden', body: 'p-2 sm:p-2', footer: 'p-2 sm:px-2' }" title="Chats" description="Pinned and recent chats">
           <template #body>
             <div class="flex items-center gap-1 mb-2">
               <UButton icon="i-lucide-square-pen" label="New chat" color="neutral" variant="ghost" class="flex-1 justify-start" @click="newChat()" />
@@ -291,6 +304,10 @@ const deleteOpen = computed({ get: () => !!deleting.value, set: v => { if (!v) d
                 </li>
               </ul>
             </section>
+          </template>
+          <!-- Fixed below the list, so it stays in reach however long the history is. -->
+          <template #footer>
+            <UButton icon="i-lucide-settings" label="Settings" color="neutral" variant="ghost" class="w-full justify-start" data-sidebar-settings @click="openSettings()" />
           </template>
         </USlideover>
 

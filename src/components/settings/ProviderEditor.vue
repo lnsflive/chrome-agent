@@ -1,0 +1,116 @@
+<script setup lang="ts">
+import { computed, onUnmounted, ref } from 'vue'
+import { keys, listModels, loadModels, normalizeBaseUrl, removeProvider, saveProvider, type Provider } from '../../lib/settings'
+import { forget, track } from '../../lib/saves'
+
+// Add or edit one provider. The form is a local draft: Cancel and leaving discard it, a failed save
+// keeps it open with what was typed, and the editor's own Save is the retry (the banner lists the
+// failure but never replays this edit later).
+const props = defineProps<{ provider?: Provider, preset?: { name: string, baseUrl: string } }>()
+const emit = defineEmits<{ done: [], cancel: [] }>()
+const toast = useToast()
+
+const initial = props.provider
+  ? { id: props.provider.id, name: props.provider.name, baseUrl: props.provider.baseUrl, key: keys.value[props.provider.id] ?? '', remember: props.provider.remember }
+  : { id: '', name: props.preset?.name ?? '', baseUrl: props.preset?.baseUrl ?? '', key: '', remember: true }
+const form = ref({ ...initial })
+const snapshot = JSON.stringify(initial)
+const dirty = computed(() => JSON.stringify(form.value) !== snapshot)
+
+const showKey = ref(false)
+const testing = ref(false)
+const saving = ref(false)
+defineExpose({ dirty, saving })
+const error = ref('')
+const saveId = `provider:${initial.id || 'new'}`
+
+async function test(quiet = false) {
+  testing.value = true
+  error.value = ''
+  try {
+    const models = await listModels(form.value.baseUrl, form.value.key)
+    if (!quiet) toast.add({ title: 'Connected', description: `${models.length} models available`, color: 'success', icon: 'i-lucide-check' })
+    return true
+  } catch (e) {
+    error.value = `Connection failed: ${(e as Error).message}`
+    return false
+  } finally {
+    testing.value = false
+  }
+}
+
+async function save() {
+  if (saving.value) return
+  saving.value = true
+  try {
+    if (!(await test(true))) return
+    const provider: Provider = {
+      id: form.value.id || crypto.randomUUID(),
+      name: form.value.name.trim() || new URL(normalizeBaseUrl(form.value.baseUrl)).host,
+      baseUrl: normalizeBaseUrl(form.value.baseUrl),
+      remember: form.value.remember
+    }
+    let saved: Provider | undefined
+    const ok = await track(saveId, { kind: 'credentials', label: provider.name, editor: true }, async () => {
+      saved = await saveProvider(provider, form.value.key)
+    })
+    if (!ok || !saved) return
+    const done = saved
+    emit('done')
+    await loadModels(done, true).catch(e => {
+      if ((e as { cache?: boolean }).cache) track(`models:${done.id}`, { kind: 'models', label: `${done.name} model list` }, () => loadModels(done, true).then(() => {}))
+      else toast.add({ title: `${done.name}: could not list models`, description: 'Refresh the model list from the picker.', color: 'warning' })
+    })
+  } finally {
+    saving.value = false
+  }
+}
+
+const confirmRemove = ref(false)
+async function remove() {
+  confirmRemove.value = false
+  const p = props.provider!
+  if (await track(`provider-remove:${p.id}`, { kind: 'settings', label: `Removing ${p.name}` }, () => removeProvider(p.id))) emit('done')
+}
+
+// Leaving the editor drops its unsaved edit, and with it the failure notice for that edit.
+onUnmounted(() => forget(saveId))
+</script>
+
+<template>
+  <form class="min-h-full flex flex-col" novalidate @submit.prevent="save">
+    <div class="flex-1 p-4 space-y-4">
+      <UFormField label="Name">
+        <UInput v-model="form.name" placeholder="My gateway" class="w-full" />
+      </UFormField>
+      <UFormField label="Base URL" required hint="…/v1">
+        <UInput v-model="form.baseUrl" placeholder="https://api.openai.com/v1" class="w-full" required type="url" />
+      </UFormField>
+      <UFormField label="API key">
+        <UInput v-model="form.key" :type="showKey ? 'text' : 'password'" placeholder="sk-…" class="w-full" autocomplete="off" :ui="{ trailing: 'pe-1' }">
+          <template #trailing>
+            <UButton :icon="showKey ? 'i-lucide-eye-off' : 'i-lucide-eye'" color="neutral" variant="link" size="sm" :aria-label="showKey ? 'Hide key' : 'Show key'" @click="showKey = !showKey" />
+          </template>
+        </UInput>
+      </UFormField>
+      <USwitch v-model="form.remember" label="Remember key on this device" :description="form.remember ? 'Stored in this Chrome profile until you remove it.' : 'Kept until Chrome closes.'" />
+      <p v-if="error" role="alert" class="text-sm text-error break-words" data-editor-error>{{ error }}</p>
+      <div v-if="provider" class="pt-4 border-t border-default">
+        <UButton label="Remove provider" icon="i-lucide-trash-2" color="error" variant="ghost" @click="confirmRemove = true" />
+      </div>
+    </div>
+    <div class="sticky bottom-0 flex flex-wrap items-center gap-2 px-4 py-3 border-t border-default bg-default">
+      <UButton label="Test connection" color="neutral" variant="outline" :loading="testing && !saving" :disabled="saving" @click="test()" />
+      <UButton label="Cancel" color="neutral" variant="ghost" class="ms-auto" @click="emit('cancel')" />
+      <UButton type="submit" label="Save" :loading="saving" :disabled="saving" />
+    </div>
+    <UModal v-model:open="confirmRemove" :title="`Remove “${provider?.name}”?`" description="Its key and model list are removed from this device.">
+      <template #footer>
+        <div class="flex justify-end gap-2 w-full">
+          <UButton label="Cancel" color="neutral" variant="outline" @click="confirmRemove = false" />
+          <UButton label="Remove" color="error" data-confirm-remove @click="remove" />
+        </div>
+      </template>
+    </UModal>
+  </form>
+</template>

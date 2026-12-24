@@ -66,9 +66,22 @@ The picker next to the model (`src/components/PermissionPicker.vue`) is stored a
 
 - Chats persist across panel close and Settings. The last open chat and per-chat drafts are restored.
 - Header: New chat, Toggle sidebar, centred title menu (Pin, Rename, Delete), temporary chat
-  toggle (hat-glasses icon, highlighted when on), Export (Markdown or JSON), Settings (moving to
-  the sidebar: `settings-in-sidebar`).
-- Sidebar: Pinned (with "New chat in Pinned") and Recents, each row with rename and actions.
+  toggle (hat-glasses icon, highlighted when on), Export (Markdown or JSON).
+- Sidebar: Pinned (with "New chat in Pinned") and Recents, each row with rename and actions, and a
+  fixed Settings footer.
+
+## Settings
+
+- Opens from the sidebar footer onto an index: Providers, MCP servers, Permissions (shows the
+  mode) and Instructions. First run without a provider opens Providers with Add.
+- Back goes editor → section → index → chat; Escape closes a menu or dialog first, then goes
+  Back. Focus returns to the row that opened the screen, or to the sidebar toggle.
+- Editors keep a local draft: Cancel discards, Back on a changed form asks Keep editing or
+  Discard, a failed test or save keeps the editor open with an inline error. Removal is
+  confirmed by name. Instructions save explicitly.
+- Permissions is the composer's mode setting with each mode explained, plus Always allowed
+  entries with their site or server and a revoke button.
+- The chat stays mounted under Settings: replies keep streaming, drafts and temporary chats stay.
 - Temporary chats are never saved, and leaving one returns to the chat that was open before.
 - Message toolbar, always visible icons with tooltips. Your messages: Copy, Branch in new chat,
   Edit (resend, erasing what follows). Responses: Copy, Retry, Branch.

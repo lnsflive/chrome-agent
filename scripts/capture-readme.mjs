@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { startMockProvider } from '../tests/mock-provider.mjs'
+import { closeSettings } from '../tests/settings-nav.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const dist = join(root, 'dist')
@@ -62,7 +63,7 @@ try {
   await panel.goto(`chrome-extension://${id}/sidepanel.html`)
 
   // Settings with a provider being added.
-  await panel.getByRole('button', { name: 'Add', exact: true }).click()
+  await panel.getByRole('button', { name: 'Add provider' }).click()
   await panel.getByRole('menuitem', { name: 'Custom / gateway' }).click()
   await panel.getByPlaceholder('My gateway').fill('Local test server')
   await panel.getByPlaceholder('https://api.openai.com/v1').fill(mock.url)
@@ -70,7 +71,7 @@ try {
   await shot(panel, 'settings')
   await panel.getByRole('button', { name: 'Save' }).click()
   await panel.getByText('Local test server').first().waitFor()
-  await panel.getByRole('button', { name: 'Back' }).click()
+  await closeSettings(panel)
   await trip.bringToFront()
 
   // Model picker with discovered models.

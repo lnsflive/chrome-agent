@@ -3,6 +3,7 @@
 // Against a real provider: CA_BASE_URL=https://…/v1 CA_KEY=… CA_MODELS=model-a,model-b node tests/e2e.mjs
 import { chromium } from 'playwright-core'
 import { startMockMcp, startMockProvider } from './mock-provider.mjs'
+import { closeSettings, openSettings, settingsSection } from './settings-nav.mjs'
 import { createServer } from 'node:http'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -116,12 +117,12 @@ try {
   await panel.goto(`chrome-extension://${id}/sidepanel.html`)
   await recipe.bringToFront()
 
-  // First run opens settings.
-  await panel.getByText('Providers').waitFor()
+  // First run opens Settings on Providers, with Add in reach.
+  await panel.locator('[data-settings-screen="providers"]').waitFor()
   await panel.screenshot({ path: `${out}/01-settings-empty.png`, timeout: 5000 }).catch(() => {})
-  check('first run shows settings', true)
+  check('first run opens Settings on Providers with Add', await panel.getByRole('button', { name: 'Add provider' }).isVisible())
 
-  await panel.getByRole('button', { name: 'Add', exact: true }).click()
+  await panel.getByRole('button', { name: 'Add provider' }).click()
   await panel.getByRole('menuitem', { name: 'Custom / gateway' }).click()
   await panel.getByPlaceholder('My gateway').fill('Test gateway')
   await panel.getByPlaceholder('https://api.openai.com/v1').fill(baseUrl)
@@ -137,6 +138,7 @@ try {
   await panel.screenshot({ path: `${out}/03-settings-saved.png`, timeout: 5000 }).catch(() => {})
 
   // An MCP server: a wrong token is refused, the right one lists its tools.
+  await settingsSection(panel, 'mcp')
   await panel.getByRole('button', { name: 'Add MCP server' }).click()
   await panel.getByPlaceholder('my-service').fill('notes')
   await panel.getByPlaceholder('https://example.com/mcp').fill(mcp.url)
@@ -150,7 +152,7 @@ try {
   check('MCP server saved with its tools', (await panel.getByText(mcp.url).count()) === 1)
   await panel.screenshot({ path: `${out}/03b-mcp-saved.png`, timeout: 5000 }).catch(() => {})
 
-  await panel.getByRole('button', { name: 'Back' }).click()
+  await closeSettings(panel)
   await panel.getByText('What can I help with?').waitFor()
 
   // Permission mode defaults to Auto. The confirm-card checks below run in Manual; Auto is checked
@@ -359,9 +361,9 @@ try {
     // Settings lists both, and removing one makes it ask again, also in another window's panel.
     const panel2 = await ctx.newPage()
     await panel2.goto(`chrome-extension://${id}/sidepanel.html`)
-    await panel2.getByRole('button', { name: 'Settings' }).click()
+    await openSettings(panel2, 'permissions')
     await panel2.locator('[data-allowed-tools]').getByText('add_to_cart').waitFor()
-    await panel.getByRole('button', { name: 'Settings' }).click()
+    await openSettings(panel, 'permissions')
     const allowed = await panel.locator('[data-allowed-tools]').innerText()
     await panel.screenshot({ path: `${out}/11-always-allowed.png`, timeout: 5000 }).catch(() => {})
     await panel.getByRole('button', { name: 'Stop allowing add_to_cart' }).click()
@@ -373,7 +375,7 @@ try {
     check('removal reaches the panel in another window', gone)
     await panel2.close()
     check('allowed actions listed in Settings and removable', /add_note/.test(allowed) && /add_to_cart/.test(allowed) && after.length === 1 && /add_note/.test(after[0]), JSON.stringify(after))
-    await panel.getByRole('button', { name: 'Back' }).click()
+    await closeSettings(panel)
   }
 
   const chats = (await readStore()).chats.length
@@ -583,8 +585,8 @@ try {
   // Sessions persist: the open chat survives Settings and a panel close/reopen.
   {
     const lastAnswer = await panel.locator('article').last().innerText()
-    await panel.getByRole('button', { name: 'Settings' }).click()
-    await panel.getByRole('button', { name: 'Back' }).click()
+    await openSettings(panel)
+    await closeSettings(panel)
     check('chat kept after visiting Settings', (await panel.locator('article').last().innerText()) === lastAnswer)
     const reopened = await ctx.newPage()
     await reopened.setViewportSize({ width: 420, height: 800 })
@@ -657,11 +659,18 @@ try {
 
     // A message typed in a new chat survives closing the panel, and going temporary and back.
     await panel.locator('header').getByRole('button', { name: 'New chat', exact: true }).click()
+    const typedIn = await panel.locator('[data-chat-id]').getAttribute('data-chat-id')
     await panel.getByPlaceholder(/Ask about/).fill('half-typed question')
-    await panel.waitForTimeout(400)
+    // Both writes are queued: wait for storage to have this chat open with its draft, not a fixed time.
+    for (let i = 0; i < 200; i++) {
+      const s = await sw.evaluate(async id => { const a = await chrome.storage.local.get(['openChat', `draft:${id}`]); return a.openChat === id && a[`draft:${id}`] === 'half-typed question' }, typedIn)
+      if (s) break
+      await panel.waitForTimeout(50)
+    }
     const again = await ctx.newPage()
     await again.goto(`chrome-extension://${id}/sidepanel.html`)
-    check('typed message survives closing the panel', (await again.getByPlaceholder(/Ask about/).inputValue({ timeout: 10000 })) === 'half-typed question')
+    const restored = await again.waitForFunction(() => document.querySelector('textarea')?.value === 'half-typed question', null, { timeout: 10000 }).then(() => true, () => false)
+    check('typed message survives closing the panel', restored, await again.getByPlaceholder(/Ask about/).inputValue().catch(() => ''))
     await again.close()
 
     // A temporary chat starts empty, is answered but never saved, and the panel does not come back to it.
