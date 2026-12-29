@@ -1,5 +1,5 @@
 // Captures the README screenshots from the real extension UI, driven against the mock provider
-// with sample pages. Writes originals to docs/screenshots/ and fitted previews to
+// with sample pages and sample vault values. Writes originals to docs/screenshots/ and fitted previews to
 // docs/readme/screenshots/. Run after `pnpm build`.
 import { chromium } from 'playwright-core'
 import { createServer } from 'node:http'
@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { startMockProvider } from '../tests/mock-provider.mjs'
-import { closeSettings } from '../tests/settings-nav.mjs'
+import { closeSettings, openSettings, settingsSection } from '../tests/settings-nav.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const dist = join(root, 'dist')
@@ -69,8 +69,41 @@ try {
   await panel.getByPlaceholder('https://api.openai.com/v1').fill(mock.url)
   await panel.getByPlaceholder('sk-…').fill('sk-sample-key-0000')
   await shot(panel, 'settings')
-  await panel.getByRole('button', { name: 'Save' }).click()
+  await panel.getByRole('button', { name: 'Save', exact: true }).click()
   await panel.getByText('Local test server').first().waitFor()
+
+  // The vault: an Env entry and a remembered Secret (sample values; a Secret is never shown again).
+  await settingsSection(panel, 'vault')
+  await panel.getByRole('button', { name: 'Add vault entry' }).click()
+  await panel.getByPlaceholder('LOGIN_PASSWORD').fill('DOCS_URL')
+  await panel.getByRole('radio', { name: /^Env/ }).click()
+  await panel.getByPlaceholder('https://example.test').fill('https://docs.example.test')
+  await panel.getByRole('button', { name: 'Save', exact: true }).click()
+  await panel.locator('[data-settings-screen="vault"]').waitFor()
+  await panel.getByRole('button', { name: 'Add vault entry' }).click()
+  await panel.getByPlaceholder('LOGIN_PASSWORD').fill('LOGIN_PASSWORD')
+  await panel.locator('input[data-vault-secret-input]').fill('sample-password-0000')
+  await panel.getByRole('switch', { name: 'Remember on this device' }).click()
+  await panel.getByRole('button', { name: 'Save', exact: true }).click()
+  await panel.locator('[data-settings-screen="vault"]').waitFor()
+
+  // Passphrase on, with chat history encrypted too (sample passphrase in a throwaway profile).
+  await settingsSection(panel, 'passphrase')
+  await panel.getByRole('button', { name: 'Set passphrase' }).click()
+  for (const sel of ['[data-lock-new]', '[data-lock-confirm]']) await panel.locator(`${sel} input, input${sel}`).first().fill('sample passphrase')
+  await panel.locator('[data-lock-form]').getByRole('button', { name: 'Set passphrase' }).click()
+  await panel.locator('[data-passphrase][data-lock-state="unlocked"]').waitFor({ timeout: 30000 })
+  await panel.locator('[data-lock-form]').waitFor({ state: 'detached' })
+  const chatsSwitch = panel.locator('[data-lock-chats]').getByRole('switch')
+  await chatsSwitch.click()
+  await panel.waitForFunction(() => document.querySelector('[data-lock-chats] [role="switch"]')?.getAttribute('aria-checked') === 'true')
+  await shot(panel, 'passphrase')
+  await settingsSection(panel, 'vault')
+  await panel.locator('[data-settings-row^="vault:"]').filter({ hasText: 'Encrypted' }).waitFor()
+  await shot(panel, 'vault')
+  await panel.getByRole('button', { name: 'Back' }).click()
+  await panel.locator('[data-settings-screen="index"]').waitFor()
+  await shot(panel, 'settings-index')
   await closeSettings(panel)
   await trip.bringToFront()
 

@@ -7,7 +7,6 @@ overview: "Ideas, risks and follow-ups for Chrome Agent that came up and were no
 
 | ID | Raised | Suggestion | Why it matters | Waiting on |
 | --- | --- | --- | --- | --- |
-| S-001 | 2026-12-23 | Regenerate README screenshots for the hat-glasses temporary icon. | Current screenshots show the plain glasses icon. | Next screenshot pass (`docs-storage-vault`) |
 | S-002 | 2026-12-23 | Saved test flows plus export of a run as a Playwright script, using resolved element names. | Turns an exploratory run into a repeatable test; the agent is not repeatable and has no assertions. | Decision to make testing a supported use |
 | S-003 | 2026-12-23 | Fixtures through MCP: seed or reset test data before a flow. | Works today if such an MCP server exists; may need a documented pattern. | S-002 |
 | S-004 | 2026-12-23 | Optional `chrome.debugger` input for pages that require trusted events, drag and drop, or file upload. | Simulated DOM events do not reach those; the debugger banner is the cost. | User need on a specific site |

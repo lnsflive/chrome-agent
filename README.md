@@ -34,11 +34,17 @@
     <td><a href="docs/screenshots/models.png"><img src="docs/readme/screenshots/models.png" width="160" alt="Model picker listing models discovered from the provider"></a></td>
     <td><a href="docs/screenshots/settings.png"><img src="docs/readme/screenshots/settings.png" width="160" alt="Adding a provider with a base URL and a masked API key"></a></td>
   </tr>
+  <tr>
+    <td><a href="docs/screenshots/settings-index.png"><img src="docs/readme/screenshots/settings-index.png" width="160" alt="The Settings index: providers, MCP servers, permissions, vault, passphrase and instructions"></a></td>
+    <td><a href="docs/screenshots/vault.png"><img src="docs/readme/screenshots/vault.png" width="160" alt="The vault with an Env entry shown in the open and an encrypted Secret shown masked"></a></td>
+    <td><a href="docs/screenshots/passphrase.png"><img src="docs/readme/screenshots/passphrase.png" width="160" alt="Passphrase protection on and unlocked, with Encrypt chat history turned on"></a></td>
+  </tr>
 </table>
 
 Click a preview for the full original. These are captures of the real extension. The pages are
-fictional samples, and the provider is the local test server in `tests/mock-provider.mjs`, so the
-model names and replies come from that server rather than a hosted model.
+fictional samples, the vault values and passphrase are samples in a throwaway profile, and the
+provider is the local test server in `tests/mock-provider.mjs`, so the model names and replies come
+from that server rather than a hosted model.
 `scripts/capture-readme.mjs` regenerates them.
 
 ## Overview
@@ -119,16 +125,21 @@ It can also use the tools of MCP servers you add, such as your own services.
 - **Always allow.** The confirm card also offers **Always allow this tool** (that tool on that
   server URL) or **Always allow on** a site (that page action on that origin); later calls run
   without the card. A server can be set to **Run all tools without asking**, off by default.
-  Page actions the page marks `readOnlyHint` never ask. Settings › **Always allowed** lists what
-  you allowed; remove an entry to be asked again.
+  Page actions the page marks `readOnlyHint` never ask. Settings › **Permissions** lists what you
+  always allowed; remove an entry to be asked again.
 - **Model discovery.** Models come from each provider's `/models` endpoint, grouped by provider,
   with context size where the provider reports it. Embedding, audio and image models are filtered
   out. **Refresh** re-discovers them.
 - **Several providers.** Add as many endpoints as you like, each with its own key.
 - **Streaming chat.** Markdown replies stream in, tool use is shown inline, and you can stop,
   retry or copy a reply. **Copy** turns into a green **Copied** check for two seconds.
-- **History.** Chats are saved locally and reopened from the history drawer.
-- **Custom instructions** added to every conversation.
+- **History.** Chats are saved locally and reopened from the sidebar. If a save fails (a full disk,
+  say), a banner says what was not saved and offers Retry; the unsaved chat stays in the panel.
+- **Passphrase.** Settings › **Passphrase** encrypts remembered API keys, MCP tokens and vault
+  secrets on this device. **Encrypt chat history** (off by default) seals chats too. Unlocking lasts
+  until Chrome closes or **Lock now**; a locked chat or editor offers **Unlock** in place, and
+  nothing that was interrupted is sent again on its own.
+- **Custom instructions** added to every conversation. Settings opens from the foot of the sidebar.
 
 ## Tools and environment
 

@@ -55,7 +55,7 @@ todos:
     status: completed
   - id: docs-storage-vault
     content: "Update README privacy and usage guidance, refresh the product reference and regenerate sanitized screenshots."
-    status: pending
+    status: completed
 isProject: true
 ---
 
@@ -66,17 +66,16 @@ the bottom of the chat sidebar. Users can recover from save failures and choose 
 
 ## Current state
 
-2026-12-29 on `main`, committed locally, not pushed. Storage, Settings, the portable vault and
-passphrase protection are done, including optional chat-history encryption: Settings →
-Passphrase sets, unlocks, locks, changes and removes protection across panels and restarts, and
-Encrypt chat history (off by default) seals every chat record. `src/lib/lock.ts` is the format,
-`src/lib/protect.ts` the one-step conversion (secrets and chats), `src/lib/unlock.ts` the shared
-state, `src/lib/history.ts` the sealed chat path. Chat writers, background maintenance and conversions coordinate through one lock in two modes
-([F-001](storage-and-vault/findings/F-001-protected-write-lock.plan.md)). Verification:
-`pnpm build`, `pnpm test` 112 pass,
-`pnpm e2e` 78 + 39 + 50 + 79 + 40 + 30 pass (`tests/e2e-chats-lock.mjs` is the chat suite). Lock screens
-at 320 and 480 px in both themes are in `.probe/chats-lock/` (gitignored). Next todo:
-`docs-storage-vault`.
+2026-12-29 on `main`, committed locally, not pushed or deployed. Every todo is done: storage and
+save recovery, Settings in the sidebar, the portable vault, passphrase protection and optional
+chat-history encryption, with README, product reference and screenshots current. Chat writers,
+background maintenance and conversions coordinate through one lock in two modes
+([F-001](storage-and-vault/findings/F-001-protected-write-lock.plan.md)). `src/lib/lock.ts` is the
+format, `src/lib/protect.ts` the conversion and lock, `src/lib/unlock.ts` the shared state,
+`src/lib/history.ts` the sealed chat path. Verification: `pnpm build`, `pnpm test` 112 pass,
+`pnpm e2e` 78 + 39 + 50 + 79 + 40 + 30 pass; `node scripts/capture-readme.mjs` regenerated all
+nine README screenshots. Waiting on review, then push and deploy when authorized; archive this
+plan after that.
 
 Read the [product baseline](reference/product.plan.md), [storage design and results](storage-and-vault/storage.plan.md),
 [Settings design and wireframes](storage-and-vault/settings.plan.md) and

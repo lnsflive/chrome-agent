@@ -150,7 +150,10 @@ Optional encryption of remembered provider keys, MCP tokens and vault Secret val
   revisions, title, pin, draft and tombstone per chat; each setting, provider, MCP server and
   Always allow; credentials in local storage when remembered and session storage otherwise.
   Legacy installs are migrated once, restart-safe.
-- Panels write concurrently without a lock; each queues its own writes (`src/lib/saves.ts`). A
+- Panels write concurrently; each queues its own writes (`src/lib/saves.ts`). Chat writes, the
+  background sweep and protected writes hold one cross-window lock shared, which only a passphrase
+  conversion holds exclusive, so writers never wait for each other and wait at most 10 s for a
+  conversion ([F-001](../storage-and-vault/findings/F-001-protected-write-lock.plan.md)). A
   conversation two panels both changed is kept as a "from another window" chat. Deleted chats stay
   deleted in every panel.
 - Failed writes show in a persistent banner with Retry; unsaved chats stay in memory and are
@@ -160,10 +163,13 @@ Optional encryption of remembered provider keys, MCP tokens and vault Secret val
 
 ## Verification and deploy
 
-- `pnpm test` (unit, including storage over an in-memory `chrome.storage`), `pnpm e2e`
-  (Playwright, mock provider, sample pages; it chains `tests/e2e-storage.mjs` for save failures and
-  two panels, `tests/e2e-settings.mjs` for Settings and `tests/e2e-vault.mjs` for the vault with
-  a synthetic marker on two origins).
-- `node scripts/capture-readme.mjs` after `pnpm build` regenerates README screenshots.
+- `pnpm test` (unit, including storage, vault, passphrase and chat encryption over an in-memory
+  `chrome.storage` with deterministic gates), `pnpm e2e` (Playwright, mock provider, sample pages;
+  it chains `tests/e2e-storage.mjs` for save failures and two panels, `tests/e2e-settings.mjs` for
+  Settings, `tests/e2e-vault.mjs` for the vault with a synthetic marker on two origins,
+  `tests/e2e-lock.mjs` for passphrase protection and `tests/e2e-chats-lock.mjs` for chat
+  encryption).
+- `node scripts/capture-readme.mjs` after `pnpm build` regenerates README screenshots, including
+  Settings, the vault and the passphrase screen with sample values.
 - Deploy: see the README's Deploy section. The repository is public: no internal hosts, LAN
   addresses or local paths in it.
