@@ -37,7 +37,7 @@ todos:
     status: completed
   - id: lock-crypto
     content: "Implement versioned Web Crypto records, passphrase verification and session unlock in src/lib/lock.ts."
-    status: pending
+    status: completed
   - id: lock-migration
     content: "Add restart-safe conversion for enabling, changing or removing protection and toggling chat encryption."
     status: pending
@@ -71,7 +71,8 @@ done: Env and Secret entries, the Vault screens, `vault_keys`, placeholder filli
 of tool results, provider traffic, the live chat, history and exports, with screenshots withheld
 from documents a Secret was typed into. Verification: `pnpm build`, `pnpm test` 68 pass, `pnpm e2e`
 78 + 39 + 50 + 78 pass (`tests/e2e-vault.mjs` is the vault suite). Cross-area moves use
-immutable revision records. Next todo: `lock-crypto`.
+immutable revision records. `src/lib/lock.ts` holds the passphrase format (`tests/lock.test.ts`),
+not yet wired to any record. Next todo: `lock-migration`.
 
 Read the [product baseline](reference/product.plan.md), [storage design and results](storage-and-vault/storage.plan.md),
 [Settings design and wireframes](storage-and-vault/settings.plan.md) and
@@ -207,6 +208,12 @@ through all conversions. Exports requested by an unlocked user are readable file
   interruption before and after switching versions, concurrent panels, session expiration,
   browser restart, change, removal and both chat-toggle directions. Verify logical storage
   including staging keys and old copies. Do not promise forensic erasure of prior disk writes.
+
+`src/lib/lock.ts` implements the format: `lock:config` in local storage holds format, version,
+PBKDF2-SHA-256 parameters (600,000 iterations, 16-byte salt) and an encrypted verifier; records
+are `{ v, k, iv, ct }` sealed with AES-GCM-256, fresh 96-bit IVs and the storage key, format and
+key version as authenticated data; `lock:unlocked` in session storage holds the raw key and its
+version, checked against the verifier before use.
 
 Implementation references are the [Chrome storage API](https://developer.chrome.com/docs/extensions/reference/api/storage),
 [Chrome scripting API](https://developer.chrome.com/docs/extensions/reference/api/scripting)
