@@ -40,19 +40,19 @@ todos:
     status: completed
   - id: lock-migration
     content: "Add restart-safe conversion for enabling, changing or removing protection and toggling chat encryption."
-    status: in_progress
+    status: completed
   - id: lock-secrets
     content: "Protect remembered secrets, provider keys and MCP tokens and enforce lock state across all panels and callers."
     status: completed
   - id: lock-chats-option
     content: "Optionally protect existing and new chats, drafts and titles and provide locked history."
-    status: pending
+    status: completed
   - id: lock-ui
     content: "Build Passphrase settings and shared unlock, conversion progress, error and recovery screens."
-    status: in_progress
+    status: completed
   - id: lock-e2e
     content: "Test migration, wrong passphrases, restart, multiple panels, interrupted writes and change or removal."
-    status: in_progress
+    status: completed
   - id: docs-storage-vault
     content: "Update README privacy and usage guidance, refresh the product reference and regenerate sanitized screenshots."
     status: pending
@@ -66,15 +66,15 @@ the bottom of the chat sidebar. Users can recover from save failures and choose 
 
 ## Current state
 
-2026-12-29 on `main`, committed locally, not pushed. Storage, Settings and the portable vault are
-done, and passphrase protection works for remembered provider keys, MCP tokens and vault secrets:
-Settings → Passphrase sets, unlocks, locks, changes and removes it across panels and restarts.
-`src/lib/lock.ts` is the format, `src/lib/protect.ts` the one-step conversion,
-`src/lib/unlock.ts` the shared state and sealed read and write path. Verification: `pnpm build`,
-`pnpm test` 98 pass, `pnpm e2e` 78 + 39 + 50 + 79 + 40 pass (`tests/e2e-lock.mjs` is the
-passphrase suite). `lock-migration`, `lock-ui` and `lock-e2e` stay open for chat encryption
-(`lock-chats-option`) and the lock screenshots at 320 and 480 px in both themes. Next todo:
-`lock-chats-option`.
+2026-12-29 on `main`, committed locally, not pushed. Storage, Settings, the portable vault and
+passphrase protection are done, including optional chat-history encryption: Settings →
+Passphrase sets, unlocks, locks, changes and removes protection across panels and restarts, and
+Encrypt chat history (off by default) seals every chat record. `src/lib/lock.ts` is the format,
+`src/lib/protect.ts` the one-step conversion (secrets and chats), `src/lib/unlock.ts` the shared
+state, `src/lib/history.ts` the sealed chat path. Verification: `pnpm build`, `pnpm test` 107 pass,
+`pnpm e2e` 78 + 39 + 50 + 79 + 40 + 30 pass (`tests/e2e-chats-lock.mjs` is the chat suite). Lock screens
+at 320 and 480 px in both themes are in `.probe/chats-lock/` (gitignored). Next todo:
+`docs-storage-vault`.
 
 Read the [product baseline](reference/product.plan.md), [storage design and results](storage-and-vault/storage.plan.md),
 [Settings design and wireframes](storage-and-vault/settings.plan.md) and
@@ -233,6 +233,16 @@ before any request, and an edit cannot save a provider or server without its loc
 keeps the session's secret values for redaction in session storage, one key per value
 (`vaultretired:<digest>`, capped at 500, oldest first), and clears credentials from open editors
 in every panel. Locked chats and editors offer Unlock in place; nothing interrupted is resent.
+
+Chat encryption is `chats: true` in `lock:config`, toggled by `setChatEncryption` (a conversion
+under the same key). Revisions, renamed titles and drafts are sealed whole; a pointer keeps `rev`,
+`base`, `updatedAt` and `model` readable and seals its automatic title as `t`. Chat records of
+deleted chats are removed as obsolete. A change carries the setting to the new passphrase;
+removal decrypts chats with everything else. While a passphrase is set chat writes take the
+conversion lock ([F-001](storage-and-vault/findings/F-001-protected-write-lock.plan.md)). While
+locked, `listChats` returns Locked chat rows, `loadChat` and `loadDraft` throw `LockedChat`, every
+write throws `Locked`; the app shows an Unlock screen in place of the chat, and on unlock retries
+the chat saves refused meanwhile (`retryUnsaved`), never resending to a model.
 
 Implementation references are the [Chrome storage API](https://developer.chrome.com/docs/extensions/reference/api/storage),
 [Chrome scripting API](https://developer.chrome.com/docs/extensions/reference/api/scripting)

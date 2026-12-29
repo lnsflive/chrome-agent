@@ -1,16 +1,18 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, shallowRef } from 'vue'
+import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import type { UIMessage } from 'ai'
 import ChatView from './components/ChatView.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import ChatRow from './components/ChatRow.vue'
 import { loadSettings, loaded, settings } from './lib/settings'
-import { branchChat, chatToJson, chatToMarkdown, deleteChat, fileName, lastOpen, listChats, loadChat, pinChat, pinWhenSaved, rememberOpen, renameChat, titleFrom, type ChatSummary } from './lib/history'
+import { branchChat, chatToJson, chatToMarkdown, deleteChat, fileName, lastOpen, listChats, loadChat, LockedChat, pinChat, pinWhenSaved, rememberOpen, renameChat, titleFrom, type ChatSummary } from './lib/history'
 import { forget, track, unsavedChats, unsavedDrafts } from './lib/saves'
 import SaveFailures from './components/SaveFailures.vue'
 import { currentSecrets, scrub, scrubText } from './lib/redact'
 import { loadVault } from './lib/vault'
-import { refreshLock } from './lib/unlock'
+import { chatsSealed, lockState, refreshLock } from './lib/unlock'
+import UnlockForm from './components/UnlockForm.vue'
+import { retryUnsaved } from './lib/saves'
 
 const view = ref<'chat' | 'settings'>('chat')
 // Settings opens on its index, or on Providers when there is no provider yet (first run).
@@ -21,13 +23,20 @@ const initial = shallowRef<UIMessage[]>([])
 const chats = ref<ChatSummary[]>([])
 const historyOpen = ref(false)
 const ready = ref(false)
+// The open chat is sealed and history is locked: its messages are not loaded or shown, and the
+// chat view (prompt, export, branch) is replaced by the unlock screen until it opens.
+const lockedChat = ref<string | null>(null)
 
 // Chats whose save is failing are listed too, from memory, so you can still get back to them.
+// While sealed history is locked, those are listed as Locked chat too: their titles are not shown.
 const refreshHistory = async () => {
   const stored = await listChats()
+  const hidden = lockState.value === 'locked' && await chatsSealed()
   const extra = [...unsavedChats.entries()]
     .filter(([id, messages]) => messages.length && !stored.some(c => c.id === id))
-    .map(([id, messages]) => ({ id, title: titleFrom(messages), updatedAt: Date.now(), unsaved: true }))
+    .map(([id, messages]) => hidden
+      ? { id, title: 'Locked chat', locked: true, updatedAt: Date.now(), unsaved: true }
+      : { id, title: titleFrom(messages), updatedAt: Date.now(), unsaved: true })
   chats.value = [...extra, ...stored.map(c => unsavedChats.has(c.id) ? { ...c, unsaved: true } : c)]
 }
 
@@ -40,10 +49,8 @@ onMounted(async () => {
   await loadVault().catch(() => {})
   await refreshHistory()
   const last = await lastOpen()
-  if (last) {
-    initial.value = await load(last)
-    chatId.value = last
-  } else remember(chatId.value)
+  if (last) await show(last)
+  else remember(chatId.value)
   ready.value = true
   if (!settings.value.providers.length) openSettings('providers')
 })
@@ -64,6 +71,7 @@ async function closeSettings() {
 
 function newChat(asTemporary = false, pinned = false) {
   initial.value = []
+  lockedChat.value = null
   chatId.value = crypto.randomUUID()
   temporary.value = asTemporary
   view.value = 'chat'
@@ -80,6 +88,48 @@ const remember = (id: string) => track('open-chat', { kind: 'chats', label: 'Ope
 // A chat whose save failed is still in memory: open that copy, not the older stored one.
 const load = async (id: string) => unsavedChats.get(id) ?? await loadChat(id)
 
+// Show a chat, or its locked screen in place of it. Any other read error is passed on, as before.
+async function show(id: string) {
+  // While sealed history is locked, nothing of it is shown, not even a copy still in memory.
+  if (lockState.value === 'locked' && await chatsSealed()) {
+    initial.value = []
+    lockedChat.value = id
+    chatId.value = id
+    temporary.value = false
+    return
+  }
+  try {
+    initial.value = await load(id)
+    lockedChat.value = null
+  } catch (e) {
+    if (!(e instanceof LockedChat)) throw e
+    initial.value = []
+    lockedChat.value = id
+  }
+  // Set together, in the same tick: the chat view mounts once, as a saved chat with its draft.
+  chatId.value = id
+  temporary.value = false
+}
+
+// Locked in this or another panel while a sealed chat is open: close it to the locked screen. What
+// was not saved yet stays in memory (unsavedChats) and is saved after unlock, never sent again.
+watch(lockState, async (state, before) => {
+  if (state === 'locked' && !temporary.value && await chatsSealed()) {
+    const id = chatId.value
+    if (chats.value.some(c => c.id === id) || unsavedChats.has(id)) lockedChat.value = id
+  }
+  if (before === 'locked' && state === 'unlocked') {
+    await retryUnsaved()
+    if (lockedChat.value) await show(lockedChat.value).catch(() => {})
+  }
+  await refreshHistory().catch(() => {})
+})
+async function onUnlocked() {
+  await refreshLock()
+  if (lockedChat.value) await show(lockedChat.value)
+  await refreshHistory()
+}
+
 // The incognito button. Going temporary starts an empty chat that is never saved; coming back
 // returns to the normal chat you left, with its messages and what you had typed.
 let leftChat: string | null = null
@@ -92,16 +142,12 @@ async function toggleTemporary() {
   const back = leftChat
   leftChat = null
   if (!back) return newChat()
-  initial.value = await load(back)
-  chatId.value = back
-  temporary.value = false
+  await show(back)
   view.value = 'chat'
 }
 
 async function openChat(id: string) {
-  initial.value = await load(id)
-  chatId.value = id
-  temporary.value = false
+  await show(id)
   historyOpen.value = false
   view.value = 'chat'
   remember(id)
@@ -126,6 +172,7 @@ const exportItems = computed(() => [[
 ]])
 // Exports are scrubbed of vault secrets like everything saved (redact.ts).
 async function exportChat(format: 'md' | 'json') {
+  if (lockedChat.value) return
   const secrets = await currentSecrets()
   const messages = scrub(chatView.value?.messages() ?? [], secrets)
   if (!messages.length) return
@@ -188,7 +235,8 @@ async function confirmDelete() {
 const actionsFor = (c: ChatSummary) => [
   [
     { label: c.pinned ? 'Unpin' : 'Pin', icon: c.pinned ? 'i-lucide-pin-off' : 'i-lucide-pin', onSelect: () => togglePin(c) },
-    { label: 'Rename', icon: 'i-lucide-pencil', onSelect: () => startRename(c) }
+    // A locked chat's title cannot be read or replaced until unlock.
+    ...(c.locked ? [] : [{ label: 'Rename', icon: 'i-lucide-pencil', onSelect: () => startRename(c) }])
   ],
   [{ label: 'Delete', icon: 'i-lucide-trash-2', color: 'error' as const, onSelect: () => { deleting.value = c } }]
 ]
@@ -197,7 +245,7 @@ const current = computed(() => temporary.value ? undefined : chats.value.find(c 
 const pinned = computed(() => chats.value.filter(c => c.pinned))
 const recents = computed(() => chats.value.filter(c => !c.pinned))
 const pinnedOpen = ref(true)
-const hasMessages = computed(() => (chatView.value?.count ?? 0) > 0)
+const hasMessages = computed(() => !lockedChat.value && (chatView.value?.count ?? 0) > 0)
 const deleteOpen = computed({ get: () => !!deleting.value, set: v => { if (!v) deleting.value = null } })
 
 
@@ -328,7 +376,15 @@ const deleteOpen = computed({ get: () => !!deleting.value, set: v => { if (!v) d
             </div>
           </template>
         </UModal>
-        <ChatView ref="chatView" :key="chatId" :chat-id="chatId" :initial-messages="initial" :temporary="temporary" @saved="onSaved" @branch="onBranch" />
+        <div v-if="lockedChat" class="flex-1 flex flex-col justify-center items-center gap-3 px-4" data-locked-chat>
+          <UIcon name="i-lucide-lock" class="size-6 text-muted" />
+          <div class="space-y-1 text-center">
+            <p class="text-sm text-highlighted">This chat is protected by your passphrase.</p>
+            <p class="text-sm text-muted">Unlock to read and continue it.</p>
+          </div>
+          <UnlockForm class="w-full max-w-72" @unlocked="onUnlocked" />
+        </div>
+        <ChatView v-else ref="chatView" :key="chatId" :chat-id="chatId" :initial-messages="initial" :temporary="temporary" @saved="onSaved" @branch="onBranch" />
       </div>
     </div>
   </UApp>

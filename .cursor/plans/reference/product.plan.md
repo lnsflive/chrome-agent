@@ -137,7 +137,12 @@ Optional encryption of remembered provider keys, MCP tokens and vault Secret val
 - Locked: rows say Locked or Encrypted · Locked, editors explain, chats and MCP calls that need a
   protected key fail before any request, typing a remembered Secret is refused, and new
   remembered secrets cannot be saved. Session-only entries and credentials work as before.
-- Env values, names, settings and chats stay readable. Chat encryption is not built yet.
+- Env values, names and settings stay readable. Encrypt chat history (Settings → Passphrase, off
+  by default) also seals revisions, renamed titles and drafts whole and the automatic title in
+  each pointer; revision ids, times, model and pins stay readable for listing. While locked the
+  sidebar lists Locked chat (no Rename), opening one shows an Unlock screen in place of the chat
+  (no prompt, no export), and every chat write is refused, so nothing is overwritten. Locking
+  stops a streaming reply; it stays in memory and is saved sealed on unlock, never resent.
 
 ## Storage
 

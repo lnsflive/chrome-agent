@@ -693,7 +693,9 @@ try {
     check('reopening the panel leaves the temporary chat behind', (await fresh.getByPlaceholder(/Ask about/).inputValue()) === 'half-typed question' && !(await fresh.locator('[data-temporary-chat]').count()))
     await fresh.close()
     await panel.getByRole('button', { name: 'Leave temporary chat' }).click()
-    check('leaving temporary chat restores the chat and what was typed', !(await panel.locator('article').count()) && (await panel.getByPlaceholder(/Ask about/).inputValue()) === 'half-typed question')
+    // The draft is read after the chat view mounts (it is checked against the lock first): wait for it.
+    const draftBack = await panel.waitForFunction(() => document.querySelector('textarea')?.value === 'half-typed question', null, { timeout: 5000 }).then(() => true, () => false)
+    check('leaving temporary chat restores the chat and what was typed', draftBack && !(await panel.locator('article').count()), await panel.getByPlaceholder(/Ask about/).inputValue())
   }
   await panel.getByRole('button', { name: 'Toggle sidebar' }).click()
   await panel.waitForTimeout(500)

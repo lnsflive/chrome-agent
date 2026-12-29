@@ -88,6 +88,11 @@ export async function openFromLocal(key: string, stored: unknown, state?: typeof
 // clear error instead of writing in the old form.
 export const protectedWrite = <T>(write: () => Promise<T>) => withProtectLock(write)
 
+// Chat history is sealed too (an option of passphrase protection, off unless turned on).
+export async function chatsSealed() {
+  return !!(await readConfig()).config?.chats
+}
+
 export async function protectionOn() {
   return !!(await readConfig()).config
 }

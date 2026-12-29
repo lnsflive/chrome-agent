@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { lockState, lockNow, refreshLock, unlock } from '../../lib/unlock'
 import { createConfig, unlockWith, WrongPassphrase } from '../../lib/lock'
-import { convert, readConfig } from '../../lib/protect'
+import { convert, readConfig, setChatEncryption } from '../../lib/protect'
 import { loadSettings } from '../../lib/settings'
 import { loadVault } from '../../lib/vault'
 
@@ -23,7 +23,28 @@ const clear = () => { current.value = ''; next.value = ''; confirm.value = ''; e
 function show(f: Form) { clear(); form.value = f }
 function close() { clear(); form.value = null }
 onUnmounted(clear)
-refreshLock().catch(() => {})
+// Whether chat history is sealed too: an option, off unless turned on.
+const chats = ref(false)
+const readChats = async () => { chats.value = !!(await readConfig().catch(() => ({ config: null }))).config?.chats }
+refreshLock().then(readChats).catch(() => {})
+watch(lockState, () => { readChats() })
+const chatsBusy = ref(false)
+const chatsError = ref('')
+async function toggleChats(on: boolean) {
+  if (chatsBusy.value) return
+  chatsBusy.value = true
+  chatsError.value = ''
+  try {
+    const u = (await refreshLock()).unlocked
+    if (!u) throw new Error('Unlock first.')
+    await setChatEncryption(u, on)
+  } catch (e) {
+    chatsError.value = (e as Error).message
+  } finally {
+    await readChats()
+    chatsBusy.value = false
+  }
+}
 
 function checkNew() {
   if (next.value.length < MIN) return `Use at least ${MIN} characters.`
@@ -65,7 +86,10 @@ const change = () => run(async () => {
   const from = await unlockWith(current.value, config)
   const bad = checkNew(); if (bad) throw new Error(bad)
   progress.value = 'Protecting with the new passphrase…'
-  await convert(from, await createConfig(next.value, last))
+  const to = await createConfig(next.value, last)
+  // The chat-history choice carries over to the new passphrase.
+  if (config.chats) to.config.chats = true
+  await convert(from, to)
 })
 const remove = () => run(async () => {
   const { config } = await readConfig()
@@ -77,7 +101,7 @@ const remove = () => run(async () => {
 
 const stateText = computed(() => ({
   off: 'Off. Remembered keys, tokens and vault secrets are stored unencrypted in this Chrome profile.',
-  locked: 'Locked. Remembered keys, tokens and vault secrets cannot be used until you unlock.',
+  locked: `Locked. Remembered keys, tokens and vault secrets${chats.value ? ', and chat history,' : ''} cannot be used until you unlock.`,
   unlocked: 'On and unlocked until Chrome closes or you lock it.'
 })[lockState.value])
 </script>
@@ -88,7 +112,8 @@ const stateText = computed(() => ({
       <p class="text-sm text-highlighted" data-lock-status>{{ stateText }}</p>
       <p class="text-sm text-muted">
         A passphrase encrypts remembered provider keys, MCP tokens and vault secrets on this device.
-        Env values, entry names, settings and chats stay readable. Unlocking lasts until Chrome closes.
+        Env values, entry names and settings stay readable; chats too, unless you encrypt them below.
+        Unlocking lasts until Chrome closes.
       </p>
       <p class="text-sm text-muted">There is no recovery: if you forget it, remove the protected items and enter them again.</p>
     </div>
@@ -104,7 +129,21 @@ const stateText = computed(() => ({
       <UButton v-if="lockState === 'locked'" label="Remove passphrase" color="error" variant="outline" @click="show('remove')" />
     </div>
 
-    <form v-else class="space-y-3" :data-lock-form="form" @submit.prevent="form === 'set' ? set() : form === 'unlock' ? doUnlock() : form === 'change' ? change() : remove()">
+    <div v-if="lockState !== 'off' && !form" class="space-y-1 border-t border-default pt-4" data-lock-chats>
+      <USwitch
+        :model-value="chats"
+        :disabled="lockState !== 'unlocked' || chatsBusy"
+        :loading="chatsBusy"
+        label="Encrypt chat history"
+        :description="lockState === 'unlocked'
+          ? 'Messages, titles and drafts are encrypted too. While locked, chats are listed as Locked chat and cannot be opened, exported or changed.'
+          : 'Unlock to change this.'"
+        @update:model-value="toggleChats($event as boolean)"
+      />
+      <p v-if="chatsError" role="alert" class="text-sm text-error" data-chats-error>{{ chatsError }}</p>
+    </div>
+
+    <form v-if="form" class="space-y-3" :data-lock-form="form" @submit.prevent="form === 'set' ? set() : form === 'unlock' ? doUnlock() : form === 'change' ? change() : remove()">
       <UFormField v-if="form !== 'set'" :label="form === 'unlock' ? 'Passphrase' : 'Current passphrase'">
         <UInput v-model="current" type="password" autocomplete="current-password" class="w-full" autofocus data-lock-current />
       </UFormField>
@@ -116,7 +155,7 @@ const stateText = computed(() => ({
           <UInput v-model="confirm" type="password" autocomplete="new-password" class="w-full" data-lock-confirm />
         </UFormField>
       </template>
-      <p v-if="form === 'remove'" class="text-sm text-muted">Remembered keys, tokens and vault secrets become readable in this Chrome profile again.</p>
+      <p v-if="form === 'remove'" class="text-sm text-muted">Remembered keys, tokens and vault secrets{{ chats ? ', and chat history,' : '' }} become readable in this Chrome profile again.</p>
       <p v-if="progress" class="text-sm text-muted" role="status" data-lock-progress>{{ progress }}</p>
       <p v-if="error" role="alert" class="text-sm text-error" data-editor-error>{{ error }}</p>
       <div class="flex justify-end gap-2">

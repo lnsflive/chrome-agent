@@ -70,6 +70,15 @@ export function exclusiveWith<T>(lock: (inner: () => Promise<T>) => Promise<T>, 
   return lock(() => exclusive(fn))
 }
 
+// After an unlock: write again the chats, drafts and chat changes that were refused while locked.
+// This only saves what is in memory; nothing is sent to a model. Editor saves are left to their
+// editor's Save.
+export async function retryUnsaved() {
+  for (const f of [...failures.values()]) {
+    if (!f.editor && (f.kind === 'chat' || f.kind === 'draft' || f.kind === 'chats')) await f.retry()
+  }
+}
+
 // Unsaved work, kept in memory while its save is failing, so switching chats or opening Settings
 // does not lose it. Closing the panel does.
 export const unsavedChats = new Map<string, UIMessage[]>()

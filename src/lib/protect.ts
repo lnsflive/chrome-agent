@@ -50,7 +50,13 @@ export async function readConfig(): Promise<{ config: LockConfig | null, last: n
 
 const parse = (k: string) => { const [, id = '', rev = ''] = k.split(':'); return { id, rev } }
 
-// Local keys that hold a secret (to convert) and local copies nothing uses (to remove).
+// Chat records that hold content: revisions, renamed titles and drafts are sealed whole; a chat's
+// pointer (meta:) keeps its revision, time and model readable for listing and only its automatic
+// title is sealed, as the field `t` in place of `title`.
+export const isChatKey = (k: string) => /^(chat|title|draft|meta):/.test(k)
+
+// Local keys to convert: secrets (sealed whenever a passphrase is set) and chat records (sealed
+// only with chat encryption), and local copies nothing uses (to remove).
 export async function inventory() {
   const keys = await allKeys(area())
   const records = await readRecords()
@@ -72,65 +78,132 @@ export async function inventory() {
     if (!isCurrent) obsolete.push(k)
     else if (k.startsWith('vaultval:') && c!.kind === 'secret') protect.push(k)
   }
-  return { protect, obsolete }
+  // Chats: every record of every chat that is not deleted. A deleted chat's leftovers are removed
+  // (the listing would remove them anyway), so none stays behind in the old form.
+  const deleted = new Set(keys.filter(k => k.startsWith('deleted:')).map(k => k.slice(8)))
+  const chats: string[] = []
+  for (const k of keys) {
+    if (!isChatKey(k)) continue
+    const id = k.split(':')[1] ?? ''
+    if (deleted.has(id)) obsolete.push(k)
+    else chats.push(k)
+  }
+  return { protect, chats, obsolete }
 }
+
+// A record in plain form, from what is stored, opened with `from` when sealed. `undefined` when it
+// cannot be read (sealed with no key, another version, altered).
+export async function plainOf(from: Unlocked | null, k: string, v: unknown): Promise<{ ok: true, value: unknown } | { ok: false }> {
+  if (k.startsWith('meta:')) {
+    const m = v as { t?: unknown } | null
+    if (!m || typeof m !== 'object') return { ok: true, value: v }
+    if (m.t === undefined) return { ok: true, value: v }
+    if (!from || !isSealed(m.t)) return { ok: false }
+    try { const { t, ...rest } = m as Record<string, unknown>; return { ok: true, value: { ...rest, title: await open(from, k, t) } } } catch { return { ok: false } }
+  }
+  if (!isSealed(v)) return { ok: true, value: v }
+  if (!from) return { ok: false }
+  try { return { ok: true, value: await open(from, k, v) } } catch { return { ok: false } }
+}
+
+// A record in the form `to` wants: sealed (meta: only its title) or plain.
+export async function formOf(to: Unlocked | null, k: string, plain: unknown, sealIt: boolean): Promise<unknown> {
+  if (!sealIt || !to) return plain
+  if (k.startsWith('meta:')) {
+    const { title, ...rest } = plain as Record<string, unknown>
+    return title === undefined ? rest : { ...rest, t: await seal(to, k, title) }
+  }
+  return seal(to, k, plain)
+}
+
+// Whether a stored record is in the form wanted: sealed under `version`, or plain.
+export function inForm(k: string, v: unknown, version: number, sealIt: boolean): boolean {
+  if (k.startsWith('meta:')) {
+    const t = (v as { t?: unknown } | null)?.t
+    const title = (v as { title?: unknown } | null)?.title
+    return sealIt ? (title === undefined && (t === undefined || (isSealed(t) && t.k === version))) : t === undefined
+  }
+  return sealIt ? isSealed(v) && v.k === version : !isSealed(v)
+}
+
+// JSON with object keys sorted, so a record compares equal whatever order its fields were written in.
+const canonical = (v: unknown): string => JSON.stringify(v, (_, x) =>
+  x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : x)
 
 export class ChangedElsewhere extends Error {
   constructor() { super('Passphrase protection was changed in another window. Nothing was done.') }
 }
 
-// Convert from the active protection (`from`, null when off) to `to` (null turns it off).
+// Convert from the active protection (`from`, null when off) to `to` (null turns it off). `to`'s
+// config says whether chats are sealed too; a change of only that setting keeps the key.
 export function convert(from: Unlocked | null, to: { config: LockConfig, unlocked: Unlocked } | null) {
   return withProtectLock(async () => {
     await migrate()
     const { config, last } = await readConfig()
     if ((config?.version ?? 0) !== (from?.version ?? 0)) throw new ChangedElsewhere()
-    if (to && to.config.version <= last) throw new Error('A new passphrase needs a newer version. Nothing was done.')
-    const { protect, obsolete } = await inventory()
-    const raw = protect.length ? await area().get(protect) : {}
+    const sameKey = !!to && !!from && to.config.version === from.version
+    if (to && !sameKey && to.config.version <= last) throw new Error('A new passphrase needs a newer version. Nothing was done.')
+    const sealChats = !!to?.config.chats
+    const wants = (k: string) => !!to && (!isChatKey(k) || sealChats)
+    const { protect, chats, obsolete } = await inventory()
+    const keys = [...protect, ...chats]
+    const raw = keys.length ? await area().get(keys) : {}
     const next: Record<string, unknown> = {}
     let unreadable = 0
-    for (const k of protect) {
+    for (const k of keys) {
+      if (!(k in raw)) continue
       const v = raw[k]
-      let plain: unknown
-      if (isSealed(v)) {
-        if (!from) { unreadable++; continue }
-        try { plain = await open(from, k, v) } catch { unreadable++; continue }
-      } else if (typeof v === 'string') plain = v
-      else { unreadable++; continue }
-      next[k] = to ? await seal(to.unlocked, k, plain) : plain
+      // Already in the wanted form under the same key: nothing to write.
+      if (sameKey && inForm(k, v, to!.config.version, wants(k))) continue
+      if (!to && !from && inForm(k, v, 0, false)) continue
+      const p = await plainOf(from, k, v)
+      if (!p.ok) { unreadable++; continue }
+      // Secrets are strings; anything else in their place was not written by this extension.
+      if (!isChatKey(k) && typeof p.value !== 'string') { unreadable++; continue }
+      next[k] = await formOf(to?.unlocked ?? null, k, p.value, wants(k))
       // Checked before anything is switched: the new record opens to the same value.
-      if (to && JSON.stringify(await open(to.unlocked, k, next[k])) !== JSON.stringify(plain)) throw new Error('A record did not verify. Nothing was done.')
+      const back = await plainOf(to?.unlocked ?? null, k, next[k])
+      if (!back.ok || canonical(back.value) !== canonical(p.value)) throw new Error('A record did not verify. Nothing was done.')
     }
     if (unreadable) throw new Unreadable(`${unreadable} protected ${unreadable === 1 ? 'record' : 'records'} could not be read. Nothing was changed.`)
     // Copies nothing uses go first: removing them changes nothing anyone sees.
     if (obsolete.length) await area().remove(obsolete)
-    // The switch.
+    // The switch: every converted record and the new configuration in one call.
     const off: OffConfig = { format: FORMAT, version: 0, last: Math.max(last, config?.version ?? 0) }
     await area().set({ ...next, [CONFIG]: to ? to.config : off })
     // This window's unlock follows; other windows see the new version and ask again.
     if (to) await session().set({ [UNLOCKED]: await exportUnlocked(to.unlocked) })
     else await session().remove(UNLOCKED)
-    // Read back and sweep: a save in another window can land between the inventory and the switch
-    // (records are immutable and every save uses a new key, so nothing newer was overwritten, but a
-    // new record may be in the old form, or a copy it removed may have been written back). Those
-    // are converted or removed, until a pass finds nothing.
+    // Read back and sweep: a write that landed between the inventory and the switch is put in the
+    // new form, and a copy it removed but this wrote back is removed, until a pass finds nothing.
+    const version = to?.config.version ?? 0
     for (let pass = 0; ; pass++) {
       const after = await inventory()
-      const check = after.protect.length ? await area().get(after.protect) : {}
-      const wrong = after.protect.filter(k => to ? !(isSealed(check[k]) && check[k].k === to.config.version) : typeof check[k] !== 'string')
+      const ks = [...after.protect, ...after.chats]
+      const check = ks.length ? await area().get(ks) : {}
+      const wrong = ks.filter(k => k in check && !inForm(k, check[k], version, wants(k)))
       if (!wrong.length && !after.obsolete.length) break
       if (pass === 3) throw new Error('Protection was changed, but some records could not be confirmed. Try again.')
       if (after.obsolete.length) await area().remove(after.obsolete)
       const fix: Record<string, unknown> = {}
       for (const k of wrong) {
-        const v = check[k]
-        const plain = typeof v === 'string' ? v : from && isSealed(v) ? await open(from, k, v).catch(() => undefined) : undefined
-        if (plain === undefined) throw new Unreadable('A protected record could not be read. Try again.')
-        fix[k] = to ? await seal(to.unlocked, k, plain) : plain
+        // A record in the old form, or already in the new one under a stale field layout.
+        let p = await plainOf(from, k, check[k])
+        if (!p.ok && to) p = await plainOf(to.unlocked, k, check[k])
+        if (!p.ok) throw new Unreadable('A protected record could not be read. Try again.')
+        fix[k] = await formOf(to?.unlocked ?? null, k, p.value, wants(k))
       }
       if (Object.keys(fix).length) await area().set(fix)
     }
-    return to ? to.config.version : 0
+    return version
   })
+}
+
+// Turn chat encryption on or off under the current passphrase (unlocked). Same key, same version:
+// only chat records change form, in the same one-step switch.
+export async function setChatEncryption(unlocked: Unlocked, on: boolean) {
+  const { config } = await readConfig()
+  if (!config) throw new Error('Set a passphrase first.')
+  if (config.version !== unlocked.version) throw new ChangedElsewhere()
+  return convert(unlocked, { config: { ...config, chats: on }, unlocked })
 }

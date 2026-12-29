@@ -249,11 +249,13 @@ from the run are written to `.probe/`.
 With the test server, the screenshot check confirms the tool ran. With a real vision model it also
 checks that the model read the colour from the screenshot.
 
-`pnpm e2e` then runs three more suites against the mock provider: save failures and two panels
+`pnpm e2e` then runs more suites against the mock provider: save failures and two panels
 (`tests/e2e-storage.mjs`), Settings navigation and editors (`tests/e2e-settings.mjs`), and the
-vault (`tests/e2e-vault.mjs`), and passphrase protection (`tests/e2e-lock.mjs`: set, lock,
+vault (`tests/e2e-vault.mjs`), passphrase protection (`tests/e2e-lock.mjs`: set, lock,
 unlock, wrong passphrase, restart, two panels, change and remove, checking local storage for
-plaintext throughout). The vault suite uses a fresh synthetic value on two sample sites in
+plaintext throughout), and chat encryption (`tests/e2e-chats-lock.mjs`: every chat record sealed,
+locked history never shown, exported or changed, lock while a reply streams, restart, change,
+turning it off and removal). The vault suite uses a fresh synthetic value on two sample sites in
 all three modes and checks that it never reaches a provider request, the screen, a tool result,
 a saved chat, a draft, a title or an export, and that a refused screenshot sends no image.
 
@@ -278,9 +280,12 @@ shortcut are Chrome's own.
 - **Passphrase** (Settings) encrypts remembered API keys, MCP tokens and vault secrets with
   AES-GCM under a key derived from your passphrase (PBKDF2-SHA-256, 600,000 iterations). The
   passphrase is never stored. Unlocking lasts until Chrome closes or you lock it; while locked,
-  chats and MCP tools that need a protected key do not run. Env values, entry names, settings and
-  chats stay readable. There is no recovery: if you forget it, remove the protected items and
-  enter them again. Removing the passphrase makes those items plain text again. Earlier
+  chats and MCP tools that need a protected key do not run. Env values, entry names and settings
+  stay readable. **Encrypt chat history** (off by default) seals messages, titles and drafts too:
+  while locked, chats are listed as Locked chat and cannot be opened, exported or changed, and a
+  reply that finishes after a lock is kept in the panel and saved once you unlock. Pins and chat
+  times stay readable. There is no recovery: if you forget it, remove the protected items and
+  enter them again. Removing the passphrase makes those items, and chats, plain text again. Earlier
   unencrypted copies may remain on disk until the browser reuses that space.
 - The extension asks for access to all sites so it can read and capture any tab you ask about,
   run a site's WebMCP actions, and click or type in a tab after you confirm each one. A page action is the site's own code

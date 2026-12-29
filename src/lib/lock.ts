@@ -28,6 +28,8 @@ export interface LockConfig {
   version: number
   kdf: { name: 'PBKDF2', hash: 'SHA-256', iterations: number, salt: string }
   verifier: Sealed
+  // Chat history (revisions, titles, drafts) sealed too. Off unless the user turns it on.
+  chats?: boolean
 }
 export interface Sealed { v: number, k: number, iv: string, ct: string }
 export interface Unlocked { version: number, key: CryptoKey }

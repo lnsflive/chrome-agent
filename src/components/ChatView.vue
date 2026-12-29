@@ -17,7 +17,7 @@ import ModelPicker from './ModelPicker.vue'
 import PermissionPicker from './PermissionPicker.vue'
 import ChatMarkdown from './ChatMarkdown.vue'
 import UnlockForm from './UnlockForm.vue'
-import { lockState } from '../lib/unlock'
+import { chatsSealed, lockState } from '../lib/unlock'
 
 // A temporary chat is never saved: it is gone when you start another chat or close the panel.
 const props = defineProps<{ chatId: string, initialMessages: UIMessage[], temporary?: boolean }>()
@@ -30,7 +30,8 @@ const input = ref('')
 if (!props.temporary) {
   const unsaved = unsavedDrafts.get(props.chatId)
   if (unsaved !== undefined) input.value = unsaved
-  else loadDraft(props.chatId).then(text => { if (!input.value) input.value = text })
+  // A locked draft stays where it is (the chat itself shows locked; see App.vue).
+  else loadDraft(props.chatId).then(text => { if (!input.value) input.value = text }, () => {})
 }
 // The prompt sizes itself by measuring its text. Measured while hidden (behind Settings) or while the
 // panel is still opening, it has no width, so one line reads as many and the box sticks at its
@@ -136,6 +137,15 @@ async function persist() {
   })
   if (ok) emit('saved')
 }
+
+// Locked while a reply streams and chat history is sealed: stop it here. What arrived so far is
+// kept in memory and its save is refused, then written sealed after unlock (App.vue). Nothing is
+// sent again. The view is replaced by the locked screen.
+watch(lockState, async state => {
+  if (state !== 'locked' || props.temporary || !chat.value!.messages.length || !(await chatsSealed())) return
+  if (chat.value!.status === 'streaming' || chat.value!.status === 'submitted') await chat.value!.stop()
+  await persist()
+})
 
 // For the header's export button: the messages on screen, and how many there are.
 // The scroll-to-end button shows when you are more than 100px from the end, like the library's.
