@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from 'vue'
-import { keys, removeMcpServer, saveMcpServer, settings } from '../../lib/settings'
+import { lockState } from '../../lib/unlock'
+import { watch, computed, onUnmounted, ref } from 'vue'
+import { keys, removeMcpServer, saveMcpServer, settings, lockedKeys, unreadableKeys } from '../../lib/settings'
 import { forget, track } from '../../lib/saves'
 import { listMcpTools, type McpServer } from '../../lib/mcp'
 import { toolCounts } from './state'
@@ -15,14 +16,28 @@ const toast = useToast()
 const blank = { id: '', name: '', url: '', token: '', remember: true, allowAll: false }
 const initial = props.server ? { ...blank, ...props.server, allowAll: !!props.server.allowAll, token: keys.value[props.server.id] ?? '' } : blank
 const form = ref({ ...initial })
-const snapshot = JSON.stringify(initial)
-const dirty = computed(() => JSON.stringify(form.value) !== snapshot)
+const snapshot = ref(JSON.stringify(initial))
+const dirty = computed(() => JSON.stringify(form.value) !== snapshot.value)
 
 const showToken = ref(false)
 const testing = ref(false)
 const saving = ref(false)
 defineExpose({ dirty, saving })
 const error = ref('')
+// Its stored token is protected and this session is locked: it cannot be tested or saved without it.
+// Its saved token is protected and locked, or damaged: Test and Save stay off until the token is
+// entered again or, when locked, until it is unlocked (the field then fills in).
+const keyLocked = computed(() => !!props.server && lockedKeys.value.has(props.server.id) && !form.value.token)
+const keyDamaged = computed(() => !!props.server && unreadableKeys.value.has(props.server.id) && !form.value.token)
+const keyBlocked = computed(() => keyLocked.value || keyDamaged.value)
+watch([keyLocked, keyDamaged], ([locked, damaged]) => {
+  if (locked) error.value = 'The saved token is protected by your passphrase. Unlock in Settings → Passphrase, or enter it again.'
+  else if (damaged) error.value = 'The saved token could not be read. Enter it again.'
+}, { immediate: true })
+// Unlocked in this or another window while open: the token becomes available, unless edited.
+watch(() => props.server && keys.value[props.server.id], k => {
+  if (k && !form.value.token && props.server && !lockedKeys.value.has(props.server.id)) { form.value.token = k; snapshot.value = JSON.stringify({ ...JSON.parse(snapshot.value), token: k }); error.value = '' }
+})
 const saveId = `mcp:${initial.id || 'new'}`
 
 const fromForm = (): McpServer => ({
@@ -51,6 +66,7 @@ async function test(server = fromForm(), quiet = false) {
 }
 
 async function save() {
+  if (keyBlocked.value) return
   if (saving.value) return
   error.value = ''
   let server: McpServer
@@ -101,7 +117,7 @@ onUnmounted(() => forget(saveId))
           </template>
         </UInput>
       </UFormField>
-      <USwitch v-model="form.remember" label="Remember token on this device" :description="form.remember ? 'Stored in this Chrome profile until you remove it.' : 'Kept until Chrome closes.'" />
+      <USwitch v-model="form.remember" label="Remember token on this device" :description="form.remember ? (lockState === 'off' ? 'Stored unencrypted in this Chrome profile until you remove it.' : 'Stored encrypted with your passphrase until you remove it.') : 'Kept until Chrome closes.'" />
       <USwitch
         v-model="form.allowAll"
         label="Run all tools without asking"
@@ -113,9 +129,9 @@ onUnmounted(() => forget(saveId))
       </div>
     </div>
     <div class="sticky bottom-0 flex flex-wrap items-center gap-2 px-4 py-3 border-t border-default bg-default">
-      <UButton label="Test connection" color="neutral" variant="outline" :loading="testing && !saving" :disabled="saving" @click="test()" />
+      <UButton label="Test connection" color="neutral" variant="outline" :loading="testing && !saving" :disabled="saving || keyBlocked" @click="test()" />
       <UButton label="Cancel" color="neutral" variant="ghost" class="ms-auto" @click="emit('cancel')" />
-      <UButton type="submit" label="Save" :loading="saving" :disabled="saving" />
+      <UButton type="submit" label="Save" :loading="saving" :disabled="saving || keyBlocked" />
     </div>
     <UModal v-model:open="confirmRemove" :title="`Remove “${server?.name}”?`" description="Its token is removed from this device and the assistant loses its tools.">
       <template #footer>

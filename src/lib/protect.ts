@@ -18,7 +18,7 @@
 // stops the conversion: it is never replaced by an empty default.
 import { area, allKeys, migrate, session } from './store.ts'
 import { FORMAT, isSealed, open, seal, Unreadable, type LockConfig, type Unlocked, exportUnlocked } from './lock.ts'
-import { readRecords } from './vault.ts'
+import { NAME, readRecords } from './vault.ts'
 
 export const CONFIG = 'lock:config'
 export const UNLOCKED = 'lock:unlocked'
@@ -54,6 +54,11 @@ const parse = (k: string) => { const [, id = '', rev = ''] = k.split(':'); retur
 export async function inventory() {
   const keys = await allKeys(area())
   const records = await readRecords()
+  // Vault metadata that exists but cannot be read as an entry: kept as it is, its value protected
+  // (never deleted, so nothing unreadable is replaced).
+  const metaKeys = keys.filter(k => k.startsWith('vault:'))
+  const metas = metaKeys.length ? await area().get(metaKeys) : {}
+  const malformed = new Set(metaKeys.filter(k => { const m = metas[k] as { name?: unknown } | undefined; return !m || typeof m !== 'object' || typeof m.name !== 'string' || !NAME.test(m.name) }).map(k => k.slice('vault:'.length)))
   const current = new Map<string, (typeof records)[number]>()
   for (const r of records) current.set(r.id, r)
   const protect: string[] = keys.filter(k => k.startsWith('cred:'))
@@ -61,6 +66,7 @@ export async function inventory() {
   for (const k of keys) {
     if (!/^vault(val)?:/.test(k)) continue
     const { id, rev } = parse(k)
+    if (malformed.has(rev ? `${id}:${rev}` : id)) { if (k.startsWith('vaultval:')) protect.push(k); continue }
     const c = current.get(id)
     const isCurrent = !!c && c.remember && c.rev === rev
     if (!isCurrent) obsolete.push(k)
@@ -105,11 +111,26 @@ export function convert(from: Unlocked | null, to: { config: LockConfig, unlocke
     // This window's unlock follows; other windows see the new version and ask again.
     if (to) await session().set({ [UNLOCKED]: await exportUnlocked(to.unlocked) })
     else await session().remove(UNLOCKED)
-    // Read back: every secret in the new form, nothing obsolete left.
-    const after = await inventory()
-    const check = after.protect.length ? await area().get(after.protect) : {}
-    const wrong = after.protect.filter(k => to ? !(isSealed(check[k]) && check[k].k === to.config.version) : typeof check[k] !== 'string')
-    if (wrong.length || after.obsolete.length) throw new Error('Protection was changed, but some records could not be confirmed. Try again.')
+    // Read back and sweep: a save in another window can land between the inventory and the switch
+    // (records are immutable and every save uses a new key, so nothing newer was overwritten, but a
+    // new record may be in the old form, or a copy it removed may have been written back). Those
+    // are converted or removed, until a pass finds nothing.
+    for (let pass = 0; ; pass++) {
+      const after = await inventory()
+      const check = after.protect.length ? await area().get(after.protect) : {}
+      const wrong = after.protect.filter(k => to ? !(isSealed(check[k]) && check[k].k === to.config.version) : typeof check[k] !== 'string')
+      if (!wrong.length && !after.obsolete.length) break
+      if (pass === 3) throw new Error('Protection was changed, but some records could not be confirmed. Try again.')
+      if (after.obsolete.length) await area().remove(after.obsolete)
+      const fix: Record<string, unknown> = {}
+      for (const k of wrong) {
+        const v = check[k]
+        const plain = typeof v === 'string' ? v : from && isSealed(v) ? await open(from, k, v).catch(() => undefined) : undefined
+        if (plain === undefined) throw new Unreadable('A protected record could not be read. Try again.')
+        fix[k] = to ? await seal(to.unlocked, k, plain) : plain
+      }
+      if (Object.keys(fix).length) await area().set(fix)
+    }
     return to ? to.config.version : 0
   })
 }

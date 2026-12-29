@@ -43,16 +43,16 @@ todos:
     status: in_progress
   - id: lock-secrets
     content: "Protect remembered secrets, provider keys and MCP tokens and enforce lock state across all panels and callers."
-    status: pending
+    status: completed
   - id: lock-chats-option
     content: "Optionally protect existing and new chats, drafts and titles and provide locked history."
     status: pending
   - id: lock-ui
     content: "Build Passphrase settings and shared unlock, conversion progress, error and recovery screens."
-    status: pending
+    status: in_progress
   - id: lock-e2e
     content: "Test migration, wrong passphrases, restart, multiple panels, interrupted writes and change or removal."
-    status: pending
+    status: in_progress
   - id: docs-storage-vault
     content: "Update README privacy and usage guidance, refresh the product reference and regenerate sanitized screenshots."
     status: pending
@@ -67,14 +67,14 @@ the bottom of the chat sidebar. Users can recover from save failures and choose 
 ## Current state
 
 2026-12-29 on `main`, committed locally, not pushed. Storage, Settings and the portable vault are
-done: Env and Secret entries, the Vault screens, `vault_keys`, placeholder filling, and redaction
-of tool results, provider traffic, the live chat, history and exports, with screenshots withheld
-from documents a Secret was typed into. Verification: `pnpm build`, `pnpm test` 68 pass, `pnpm e2e`
-78 + 39 + 50 + 78 pass (`tests/e2e-vault.mjs` is the vault suite). Cross-area moves use
-immutable revision records. `src/lib/lock.ts` holds the passphrase format (`tests/lock.test.ts`),
-and `src/lib/protect.ts` the conversion for credentials and vault secrets (`tests/protect.test.ts`),
-neither wired into the app yet. `lock-migration` still needs the chat-encryption toggle, which
-lands with `lock-chats-option`. Next todo: `lock-secrets`.
+done, and passphrase protection works for remembered provider keys, MCP tokens and vault secrets:
+Settings → Passphrase sets, unlocks, locks, changes and removes it across panels and restarts.
+`src/lib/lock.ts` is the format, `src/lib/protect.ts` the one-step conversion,
+`src/lib/unlock.ts` the shared state and sealed read and write path. Verification: `pnpm build`,
+`pnpm test` 94 pass, `pnpm e2e` 78 + 39 + 50 + 78 + 28 pass (`tests/e2e-lock.mjs` is the
+passphrase suite). `lock-migration`, `lock-ui` and `lock-e2e` stay open for chat encryption
+(`lock-chats-option`) and the lock screenshots at 320 and 480 px in both themes. Next todo:
+`lock-chats-option`.
 
 Read the [product baseline](reference/product.plan.md), [storage design and results](storage-and-vault/storage.plan.md),
 [Settings design and wireframes](storage-and-vault/settings.plan.md) and
@@ -222,7 +222,15 @@ version, checked against the verifier before use.
 then writes `lock:config` and every converted record in a single `set` call, so an interruption
 leaves the old or the new state. Unreadable records stop it unchanged. Turning protection off
 writes `{ version: 0, last }` so versions are never reused. A Web Lock with a timeout serializes
-conversions across panels.
+conversions across panels. After the switch it sweeps until a pass is clean: a save in another
+window between inventory and switch is sealed and any copy it removed is removed again.
+
+Writes of remembered secrets go through `unlock.ts`: sealed while a passphrase is set, refused
+while locked, and run under the conversion's lock with credential removals, so a conversion and a
+write never interleave ([F-001](storage-and-vault/findings/F-001-protected-write-lock.plan.md)).
+A record of another key version, or sealed with protection off, reads as damaged, not locked. A locked credential is kept apart from a missing one (`lockedKeys`); `usableKey` throws
+before any request, and an edit cannot save a provider or server without its locked key. Locking
+keeps the session's secret values for redaction in session storage.
 
 Implementation references are the [Chrome storage API](https://developer.chrome.com/docs/extensions/reference/api/storage),
 [Chrome scripting API](https://developer.chrome.com/docs/extensions/reference/api/scripting)

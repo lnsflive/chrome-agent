@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { keys, settings, type Provider } from '../lib/settings'
+import { keys, lockedKeys, settings, type Provider } from '../lib/settings'
+import { lockState } from '../lib/unlock'
+import PassphraseSection from './settings/PassphraseSection.vue'
 import type { McpServer } from '../lib/mcp'
 import { MODES, currentMode } from '../lib/modes'
 import SettingsRow from './settings/SettingsRow.vue'
@@ -23,6 +25,7 @@ type Screen =
   | { name: 'permissions' }
   | { name: 'instructions' }
   | { name: 'vault' }
+  | { name: 'passphrase' }
   | { name: 'vault-entry', id?: string }
   | { name: 'provider', id?: string, preset?: { name: string, baseUrl: string } }
   | { name: 'mcp-server', id?: string }
@@ -125,7 +128,7 @@ watch(() => [settings.value.providers.map(p => p.id).join(), settings.value.mcpS
 })
 
 const titles: Record<Screen['name'], string> = {
-  index: 'Settings', providers: 'Providers', mcp: 'MCP servers', permissions: 'Permissions', instructions: 'Instructions', provider: 'Provider', 'mcp-server': 'MCP server', vault: 'Vault', 'vault-entry': 'Vault entry'
+  index: 'Settings', providers: 'Providers', mcp: 'MCP servers', permissions: 'Permissions', instructions: 'Instructions', provider: 'Provider', 'mcp-server': 'MCP server', vault: 'Vault', 'vault-entry': 'Vault entry', passphrase: 'Passphrase'
 }
 const title = computed(() => {
   const s = screen.value
@@ -168,6 +171,7 @@ const count = (n: number, one: string, many: string) => n ? `${n} ${n === 1 ? on
         <SettingsRow row="mcp" icon="i-lucide-plug" label="MCP servers" :detail="count(settings.mcpServers.length, 'server', 'servers')" @open="open({ name: 'mcp' }, 'mcp')" />
         <SettingsRow row="permissions" icon="i-lucide-shield-check" label="Permissions" :value="MODES[currentMode()].label" @open="open({ name: 'permissions' }, 'permissions')" />
         <SettingsRow row="vault" icon="i-lucide-key-round" label="Vault" :detail="vault.length ? `${vault.length} ${vault.length === 1 ? 'entry' : 'entries'}` : 'None yet'" @open="open({ name: 'vault' }, 'vault')" />
+        <SettingsRow row="passphrase" icon="i-lucide-lock" label="Passphrase" :value="{ off: 'Off', locked: 'Locked', unlocked: 'On' }[lockState]" @open="open({ name: 'passphrase' }, 'passphrase')" />
         <SettingsRow row="instructions" icon="i-lucide-message-square-text" label="Instructions" :detail="settings.systemPrompt ? 'On' : 'None'" @open="open({ name: 'instructions' }, 'instructions')" />
       </nav>
 
@@ -187,7 +191,8 @@ const count = (n: number, one: string, many: string) => n ? `${n} ${n === 1 ? on
           @open="open({ name: 'provider', id: p.id }, `provider:${p.id}`)"
         >
           <template v-if="!keys[p.id] || !p.remember">
-            <UBadge v-if="!keys[p.id]" label="No key" color="warning" variant="subtle" size="sm" />
+            <UBadge v-if="lockedKeys.has(p.id)" label="Locked" color="neutral" variant="subtle" size="sm" />
+            <UBadge v-else-if="!keys[p.id]" label="No key" color="warning" variant="subtle" size="sm" />
             <UBadge v-else label="Session" color="neutral" variant="subtle" size="sm" />
           </template>
         </SettingsRow>
@@ -208,7 +213,8 @@ const count = (n: number, one: string, many: string) => n ? `${n} ${n === 1 ? on
           :name="`Edit ${s.name}`"
           @open="open({ name: 'mcp-server', id: s.id }, `mcp:${s.id}`)"
         >
-          <template v-if="toolCounts[s.id] || (keys[s.id] && !s.remember) || s.allowAll">
+          <template v-if="toolCounts[s.id] || (keys[s.id] && !s.remember) || s.allowAll || lockedKeys.has(s.id)">
+            <UBadge v-if="lockedKeys.has(s.id)" label="Locked" color="neutral" variant="subtle" size="sm" />
             <UBadge v-if="toolCounts[s.id]" :label="`${toolCounts[s.id]} tools`" color="neutral" variant="subtle" size="sm" />
             <UBadge v-if="keys[s.id] && !s.remember" label="Session" color="neutral" variant="subtle" size="sm" />
             <UBadge v-if="s.allowAll" label="Never asks" color="warning" variant="subtle" size="sm" />
@@ -218,6 +224,7 @@ const count = (n: number, one: string, many: string) => n ? `${n} ${n === 1 ? on
 
       <PermissionsSection v-else-if="screen.name === 'permissions'" />
       <InstructionsSection v-else-if="screen.name === 'instructions'" ref="page" />
+      <PassphraseSection v-else-if="screen.name === 'passphrase'" ref="page" />
       <VaultSection v-else-if="screen.name === 'vault'" @edit="id => open({ name: 'vault-entry', id }, `vault:${id}`)" />
       <VaultEditor v-else-if="screen.name === 'vault-entry'" ref="page" :key="screen.id ?? 'new'" :entry="opened.entry" @done="saved('vault')($event)" @cancel="pop()" />
       <ProviderEditor v-else-if="screen.name === 'provider'" ref="page" :key="screen.id ?? 'new'" :provider="opened.provider" :preset="screen.preset" @done="saved('provider')($event)" @cancel="pop()" />

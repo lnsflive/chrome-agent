@@ -157,9 +157,12 @@ const chunk = (model, delta, finish = null) => ({ id: 'mock', object: 'chat.comp
 // Every chat request body the provider received, raw, so tests can check what left the extension.
 // Kept in memory only; tests must not print it.
 const recorded = []
+const auths = []
 export const requests = {
+  // Whether a chat request carried this bearer key (never returns the header).
+  sentKey: key => auths.includes(`Bearer ${key}`),
   all: () => [...recorded],
-  clear: () => { recorded.length = 0 },
+  clear: () => { recorded.length = 0; auths.length = 0 },
   // Whether any request so far contains the text; never returns or logs the matching request.
   // Whether any request matches the pattern (for content that is not a secret, like image data).
   some: re => recorded.some(r => re.test(r)),
@@ -187,6 +190,7 @@ export function startMockProvider(port = 0) {
       req.on('data', d => { raw += d })
       req.on('end', () => {
         recorded.push(raw)
+        auths.push(req.headers.authorization ?? '')
         const body = JSON.parse(raw)
         const step = plan(body)
         if (step.tool) {

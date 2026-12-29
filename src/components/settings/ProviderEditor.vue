@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from 'vue'
-import { keys, listModels, loadModels, normalizeBaseUrl, removeProvider, saveProvider, type Provider } from '../../lib/settings'
+import { lockState } from '../../lib/unlock'
+import { watch, computed, onUnmounted, ref } from 'vue'
+import { keys, listModels, loadModels, normalizeBaseUrl, removeProvider, saveProvider, type Provider, lockedKeys, unreadableKeys } from '../../lib/settings'
 import { forget, track } from '../../lib/saves'
 
 // Add or edit one provider. The form is a local draft: Cancel and leaving discard it, a failed save
@@ -15,14 +16,28 @@ const initial = props.provider
   ? { id: props.provider.id, name: props.provider.name, baseUrl: props.provider.baseUrl, key: keys.value[props.provider.id] ?? '', remember: props.provider.remember }
   : { id: '', name: props.preset?.name ?? '', baseUrl: props.preset?.baseUrl ?? '', key: '', remember: true }
 const form = ref({ ...initial })
-const snapshot = JSON.stringify(initial)
-const dirty = computed(() => JSON.stringify(form.value) !== snapshot)
+const snapshot = ref(JSON.stringify(initial))
+const dirty = computed(() => JSON.stringify(form.value) !== snapshot.value)
 
 const showKey = ref(false)
 const testing = ref(false)
 const saving = ref(false)
 defineExpose({ dirty, saving })
 const error = ref('')
+// Its stored key is protected and this session is locked: it cannot be tested or saved without it.
+// Its saved key is protected and locked, or damaged: Test and Save stay off until the key is
+// entered again or, when locked, until it is unlocked (the field then fills in).
+const keyLocked = computed(() => !!props.provider && lockedKeys.value.has(props.provider.id) && !form.value.key)
+const keyDamaged = computed(() => !!props.provider && unreadableKeys.value.has(props.provider.id) && !form.value.key)
+const keyBlocked = computed(() => keyLocked.value || keyDamaged.value)
+watch([keyLocked, keyDamaged], ([locked, damaged]) => {
+  if (locked) error.value = 'The saved key is protected by your passphrase. Unlock in Settings → Passphrase, or enter it again.'
+  else if (damaged) error.value = 'The saved key could not be read. Enter it again.'
+}, { immediate: true })
+// Unlocked in this or another window while open: the key becomes available, unless edited.
+watch(() => props.provider && keys.value[props.provider.id], k => {
+  if (k && !form.value.key && props.provider && !lockedKeys.value.has(props.provider.id)) { form.value.key = k; snapshot.value = JSON.stringify({ ...JSON.parse(snapshot.value), key: k }); error.value = '' }
+})
 const saveId = `provider:${initial.id || 'new'}`
 
 async function test(quiet = false) {
@@ -41,6 +56,7 @@ async function test(quiet = false) {
 }
 
 async function save() {
+  if (keyBlocked.value) return
   if (saving.value) return
   saving.value = true
   try {
@@ -94,16 +110,16 @@ onUnmounted(() => forget(saveId))
           </template>
         </UInput>
       </UFormField>
-      <USwitch v-model="form.remember" label="Remember key on this device" :description="form.remember ? 'Stored in this Chrome profile until you remove it.' : 'Kept until Chrome closes.'" />
+      <USwitch v-model="form.remember" label="Remember key on this device" :description="form.remember ? (lockState === 'off' ? 'Stored unencrypted in this Chrome profile until you remove it.' : 'Stored encrypted with your passphrase until you remove it.') : 'Kept until Chrome closes.'" />
       <p v-if="error" role="alert" class="text-sm text-error break-words" data-editor-error>{{ error }}</p>
       <div v-if="provider" class="pt-4 border-t border-default">
         <UButton label="Remove provider" icon="i-lucide-trash-2" color="error" variant="ghost" @click="confirmRemove = true" />
       </div>
     </div>
     <div class="sticky bottom-0 flex flex-wrap items-center gap-2 px-4 py-3 border-t border-default bg-default">
-      <UButton label="Test connection" color="neutral" variant="outline" :loading="testing && !saving" :disabled="saving" @click="test()" />
+      <UButton label="Test connection" color="neutral" variant="outline" :loading="testing && !saving" :disabled="saving || keyBlocked" @click="test()" />
       <UButton label="Cancel" color="neutral" variant="ghost" class="ms-auto" @click="emit('cancel')" />
-      <UButton type="submit" label="Save" :loading="saving" :disabled="saving" />
+      <UButton type="submit" label="Save" :loading="saving" :disabled="saving || keyBlocked" />
     </div>
     <UModal v-model:open="confirmRemove" :title="`Remove “${provider?.name}”?`" description="Its key and model list are removed from this device.">
       <template #footer>

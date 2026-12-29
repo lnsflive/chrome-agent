@@ -26,5 +26,6 @@ export async function panel() {
   const input = await import(at('input')) as typeof import('../src/lib/input.ts')
   const lock = await import(at('lock')) as typeof import('../src/lib/lock.ts')
   const protect = await import(at('protect')) as typeof import('../src/lib/protect.ts')
-  return { history, saves, settings, store, vault, redact, input, lock, protect }
+  const unlock = await import(at('unlock')) as typeof import('../src/lib/unlock.ts')
+  return { history, saves, settings, store, vault, redact, input, lock, protect, unlock }
 }

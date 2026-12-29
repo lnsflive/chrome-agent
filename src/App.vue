@@ -10,6 +10,7 @@ import { forget, track, unsavedChats, unsavedDrafts } from './lib/saves'
 import SaveFailures from './components/SaveFailures.vue'
 import { currentSecrets, scrub, scrubText } from './lib/redact'
 import { loadVault } from './lib/vault'
+import { refreshLock } from './lib/unlock'
 
 const view = ref<'chat' | 'settings'>('chat')
 // Settings opens on its index, or on Providers when there is no provider yet (first run).
@@ -32,6 +33,8 @@ const refreshHistory = async () => {
 
 // Closing and reopening the panel comes back to the chat that was open.
 onMounted(async () => {
+  // The lock state first: credentials read by loadSettings open with it.
+  await refreshLock().catch(() => {})
   await loadSettings()
   // Names and kinds, for confirm cards; kept current from storage changes (vault.ts).
   await loadVault().catch(() => {})

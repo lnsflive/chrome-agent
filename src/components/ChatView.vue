@@ -6,7 +6,7 @@ import { isPartStreaming, isToolStreaming } from '@nuxt/ui/utils/ai'
 import { createTransport } from '../lib/agent'
 import { describeTarget, parsePlaceholders, typingRefusal, validateAction, type InputAction } from '../lib/input'
 import { allow, mcpToolKey, pageToolKey } from '../lib/permissions'
-import { keys, settings } from '../lib/settings'
+import { keys, settings, usableKey } from '../lib/settings'
 import type { TabInfo } from '../lib/tabs'
 import { loadDraft, saveChat, saveDraft } from '../lib/history'
 import { track, unsavedChats, unsavedDrafts } from '../lib/saves'
@@ -89,7 +89,7 @@ function makeChat() {
     transport: {
       sendMessages: opts => createTransport(() => ({
         provider: provider.value!,
-        apiKey: keys.value[provider.value!.id] ?? '',
+        apiKey: usableKey(provider.value!.id),
         model: settings.value.model!,
         systemPrompt: settings.value.systemPrompt,
         attachedTabs: () => sending

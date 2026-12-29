@@ -164,3 +164,167 @@ test('a restart forgets the unlock; the passphrase brings it back, a wrong one d
   const u = await q.lock.unlockWith('synthetic pass', config!)
   assert.equal(await q.lock.open(u, 'cred:prov1', fake.stores.local!['cred:prov1']), KEY)
 })
+
+test('a save started while a conversion is switching waits for it, then lands sealed, with no stale copy', async () => {
+  const { p, a } = await populated()
+  const q = await panel()
+  await q.vault.loadVault()
+  const to = await p.lock.createConfig('synthetic pass', 0, FAST)
+  const gate = fake.hold('local', 'set', /^lock:config$/)
+  const converting = p.protect.convert(null, to)
+  await gate.reached
+  // Another window saves a new value for PW while the switch is held: it waits for the conversion.
+  const saving = q.vault.saveEntry({ id: a.id, name: 'PW', kind: 'secret', remember: true, value: 'synthetic-secret-raced' })
+  await new Promise(r => setTimeout(r, 20))
+  gate.open()
+  await converting
+  await saving
+  assert.deepEqual(plaintextIn('synthetic-secret-raced', S1, OLD), [], 'the new value is sealed too')
+  const recs = Object.keys(fake.stores.local!).filter(k => k.startsWith(`vault:${a.id}:`))
+  assert.equal(recs.length, 1, 'one record of PW is left')
+  const r = await panel()
+  await r.vault.loadVault()
+  assert.equal((await r.vault.resolveEntry('PW'))?.value, 'synthetic-secret-raced', 'the newer save is the one kept')
+})
+
+test('while protected: remembered saves are sealed; locked, they are refused and typing a remembered secret says why', async () => {
+  const { p } = await populated()
+  const to = await p.lock.createConfig('synthetic pass', 0, FAST)
+  await p.protect.convert(null, to)
+  const n = await p.vault.saveEntry({ name: 'NEWPW', kind: 'secret', remember: true, value: 'synthetic-secret-new' })
+  assert.deepEqual(plaintextIn('synthetic-secret-new'), [])
+  assert.equal((await p.vault.resolveEntry('NEWPW'))?.value, 'synthetic-secret-new')
+  // Env is still readable on disk.
+  await p.vault.saveEntry({ name: 'ENV2', kind: 'env', remember: true, value: 'readable-env' })
+  assert.ok(localText().includes('readable-env'))
+  // Lock: the value stays out of reach, and redaction still knows it.
+  await p.unlock.lockNow()
+  await assert.rejects(p.vault.resolveEntry('NEWPW'), /protected by your passphrase/)
+  await assert.rejects(p.input.resolveText('{{vault:NEWPW}}'), /protected by your passphrase/)
+  await assert.rejects(p.vault.saveEntry({ name: 'MORE', kind: 'secret', remember: true, value: 'synthetic-more' }), /protected by your passphrase/)
+  assert.deepEqual(plaintextIn('synthetic-more'), [])
+  const session = await p.vault.saveEntry({ name: 'SESS', kind: 'secret', remember: false, value: 'synthetic-sess' })
+  assert.ok(session, 'session-only entries work while locked')
+  assert.ok((await p.redact.currentSecrets()).includes('synthetic-secret-new'), 'a value typed before the lock is still scrubbed')
+  await p.unlock.unlock('synthetic pass')
+  assert.equal((await p.vault.resolveEntry('NEWPW'))?.value, 'synthetic-secret-new')
+})
+
+test('credentials: sealed on save, locked keys block requests before they are sent, other panels follow', async () => {
+  const p = await panel(), q = await panel()
+  await p.settings.loadSettings(); await q.settings.loadSettings()
+  const prov = await p.settings.saveProvider({ id: '', name: 'P', baseUrl: 'https://p.example.test', remember: true } as never, KEY)
+  const to = await p.lock.createConfig('synthetic pass', 0, FAST)
+  await p.protect.convert(null, to)
+  await p.settings.loadSettings()
+  assert.equal(p.settings.usableKey(prov.id), KEY)
+  const prov2 = await p.settings.saveProvider({ id: '', name: 'P2', baseUrl: 'https://p2.example.test', remember: true } as never, 'synthetic-key-two')
+  assert.deepEqual(plaintextIn(KEY, 'synthetic-key-two'), [])
+  await p.unlock.lockNow()
+  await q.settings.loadSettings()
+  assert.throws(() => q.settings.usableKey(prov2.id), /protected by your passphrase/, 'another panel sees it locked')
+  await assert.rejects(q.settings.saveProvider({ ...prov2, name: 'P2b' } as never, ''), /protected by your passphrase/, 'an edit cannot save it without its key')
+  await q.unlock.unlock('synthetic pass')
+  await q.settings.loadSettings()
+  assert.equal(q.settings.usableKey(prov2.id), 'synthetic-key-two')
+})
+
+// --- Writes racing a conversion (each conversion and each remembered write hold one lock) -----------
+
+test('a remembered save in progress when a conversion starts: the conversion waits for it, and the value ends sealed', async () => {
+  const p = await panel(), q = await panel()
+  await q.vault.loadVault()
+  const to = await p.lock.createConfig('synthetic pass', 0, FAST)
+  const gate = fake.hold('local', 'set', /^vaultval:/)
+  const save = q.vault.saveEntry({ name: 'PW', kind: 'secret', remember: true, value: 'synthetic-plain-race' })
+  await gate.reached
+  const converting = p.protect.convert(null, to)
+  await new Promise(r => setTimeout(r, 20))
+  assert.ok(!('lock:config' in fake.stores.local!), 'the conversion has not started while the write is in progress')
+  // The write completes inside the lock; whatever the saving window does next (or if it closes)
+  // does not matter: the conversion reads after it.
+  gate.open()
+  await save
+  await converting
+  assert.deepEqual(plaintextIn('synthetic-plain-race'), [], 'no plaintext with protection on')
+})
+
+test('a write sealed under the old version, in progress during a change: the change waits and re-seals it; remove still works', async () => {
+  const p = await panel(), q = await panel()
+  const v1 = await p.lock.createConfig('synthetic pass', 0, FAST)
+  await p.protect.convert(null, v1)
+  await q.vault.loadVault()
+  const gate = fake.hold('local', 'set', /^vaultval:/)
+  const save = q.vault.saveEntry({ name: 'PW', kind: 'secret', remember: true, value: 'synthetic-v1-race' })
+  await gate.reached
+  const v2 = await p.lock.createConfig('synthetic pass two', 1, FAST)
+  const changing = p.protect.convert(v1.unlocked, v2)
+  gate.open()
+  await save
+  await changing
+  const k = Object.keys(fake.stores.local!).find(x => x.startsWith('vaultval:'))!
+  assert.equal((fake.stores.local![k] as { k: number }).k, 2, 'sealed under the new version')
+  assert.equal(await p.protect.convert(v2.unlocked, null), 0, 'removing protection is not blocked')
+  assert.ok(localText().includes('synthetic-v1-race'))
+})
+
+test('a credential removed while a conversion runs is never written back', async () => {
+  const p = await panel(), q = await panel()
+  await p.settings.loadSettings(); await q.settings.loadSettings()
+  const prov = await q.settings.saveProvider({ id: '', name: 'P', baseUrl: 'https://p.example.test', remember: true } as never, KEY)
+  await q.settings.loadSettings()
+  // An obsolete copy, so the conversion pauses on its removal: after it has read every credential
+  // and before its switch.
+  fake.stores.local!['vaultval:ghost:1'] = 'synthetic-ghost'
+  const to = await p.lock.createConfig('synthetic pass', 0, FAST)
+  const gate = fake.hold('local', 'remove', /ghost/)
+  const converting = p.protect.convert(null, to)
+  await gate.reached
+  // The other window removes the provider meanwhile; its key removal waits for the conversion.
+  const removing = q.settings.removeProvider(prov.id)
+  await new Promise(r => setTimeout(r, 20))
+  gate.open()
+  await converting
+  await removing
+  assert.ok(!(`cred:${prov.id}` in fake.stores.local!), 'the removed key stays removed')
+  await p.protect.convert(to.unlocked, null)
+  assert.deepEqual(plaintextIn(KEY), [], 'and does not come back when protection is removed')
+})
+
+test('a move to session whose old value cleanup fails keeps the entry (a value without metadata never comes back)', async () => {
+  const p = await panel()
+  const a = await p.vault.saveEntry({ name: 'PW', kind: 'secret', remember: true, value: 'synthetic-aaaa' })
+  fake.fail('local', 'remove', /^vaultval:/, 1)
+  await p.vault.saveEntry({ id: a.id, name: 'PW', kind: 'secret', remember: false })
+  fake.clear()
+  await p.vault.loadVault()
+  assert.deepEqual(p.vault.entries.value.map(e => [e.name, e.remember]), [['PW', false]], 'the entry is there, session only')
+  assert.equal((await p.vault.resolveEntry('PW'))?.value, 'synthetic-aaaa')
+  const after = await restart()
+  await after.vault.loadVault()
+  assert.deepEqual(after.vault.entries.value, [], 'nothing reactivates after a restart')
+})
+
+test('a vault record whose metadata cannot be read is kept and its value protected, never deleted', async () => {
+  const p = await panel()
+  fake.stores.local!['vault:bad:1'] = { id: 'bad', name: 'not a valid name!', kind: 'secret', remember: true, updatedAt: 1 }
+  fake.stores.local!['vaultval:bad:1'] = 'synthetic-malformed'
+  const to = await p.lock.createConfig('synthetic pass', 0, FAST)
+  await p.protect.convert(null, to)
+  assert.ok('vault:bad:1' in fake.stores.local! && 'vaultval:bad:1' in fake.stores.local!, 'kept')
+  assert.deepEqual(plaintextIn('synthetic-malformed'), [], 'its value is sealed')
+  await p.protect.convert(to.unlocked, null)
+  assert.equal(fake.stores.local!['vaultval:bad:1'], 'synthetic-malformed', 'and restored on removal')
+})
+
+test('an edit cannot drop a damaged credential by saving without a key', async () => {
+  const p = await panel()
+  await p.settings.loadSettings()
+  const prov = await p.settings.saveProvider({ id: '', name: 'P', baseUrl: 'https://p.example.test', remember: true } as never, KEY)
+  fake.stores.local![`cred:${prov.id}`] = { v: 1, k: 9, iv: 'AAAA', ct: 'AAAA' }
+  await p.settings.loadSettings()
+  assert.ok(p.settings.unreadableKeys.value.has(prov.id))
+  await assert.rejects(p.settings.saveProvider({ ...prov, name: 'P2' } as never, ''), /could not be read/)
+  assert.throws(() => p.settings.usableKey(prov.id), /could not be read/, 'and it is never sent as an empty key')
+  assert.ok(`cred:${prov.id}` in fake.stores.local!, 'the damaged record is kept')
+})

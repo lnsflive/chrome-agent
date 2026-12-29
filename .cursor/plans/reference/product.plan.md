@@ -18,6 +18,7 @@ the user's tabs through tools. Stack: Vue 3, Nuxt UI 4, AI SDK 7 (`ToolLoopAgent
 - [Chats and sessions](#chats-and-sessions)
 - [Settings](#settings)
 - [Vault](#vault)
+- [Passphrase](#passphrase)
 - [Storage](#storage)
 - [Verification and deploy](#verification-and-deploy)
 
@@ -76,7 +77,7 @@ The picker next to the model (`src/components/PermissionPicker.vue`) is stored a
 ## Settings
 
 - Opens from the sidebar footer onto an index: Providers, MCP servers, Permissions (shows the
-  mode), Vault (shows the entry count) and Instructions. First run without a provider opens Providers with Add.
+  mode), Vault (shows the entry count), Passphrase (Off, Locked or On) and Instructions. First run without a provider opens Providers with Add.
 - Back goes editor → section → index → chat; Escape closes a menu or dialog first, then goes
   Back. Focus returns to the row that opened the screen, or to the sidebar toggle.
 - Editors keep a local draft: Cancel discards, Back on a changed form asks Keep editing or
@@ -119,6 +120,24 @@ approval (`src/lib/vault.ts`, `src/lib/redact.ts`, Settings → Vault).
 - Fields holding a typed Secret are listed without a value. A document a Secret was typed into is
   recorded by document id before the fill and never captured; nothing is typed if that cannot be
   recorded. The chat's Markdown keeps the mask and placeholders literal.
+
+## Passphrase
+
+Optional encryption of remembered provider keys, MCP tokens and vault Secret values
+(`src/lib/lock.ts`, `src/lib/protect.ts`, `src/lib/unlock.ts`, Settings → Passphrase).
+
+- PBKDF2-SHA-256 (600,000 iterations, random salt per passphrase) derives an AES-GCM-256 key.
+  Each record is sealed with a fresh IV and its storage key, format and key version as
+  authenticated data. An encrypted verifier tells a wrong passphrase apart. The passphrase is
+  never stored; the unlocked key sits in session storage, shared by panels, until Chrome closes
+  or Lock now.
+- Set, change and remove convert in one storage call after removing every copy nothing uses
+  (older vault revisions, orphan values, remembered copies behind session-only entries), then
+  sweep for saves that raced the switch. Unreadable records stop a conversion unchanged.
+- Locked: rows say Locked or Encrypted · Locked, editors explain, chats and MCP calls that need a
+  protected key fail before any request, typing a remembered Secret is refused, and new
+  remembered secrets cannot be saved. Session-only entries and credentials work as before.
+- Env values, names, settings and chats stay readable. Chat encryption is not built yet.
 
 ## Storage
 

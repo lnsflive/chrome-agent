@@ -19,6 +19,7 @@
 import { ref } from 'vue'
 import { allKeys, area, getAll, session } from './store.ts'
 import { exclusive } from './saves.ts'
+import { Locked, openFromLocal, protectedWrite, sealForLocal } from './unlock.ts'
 
 export type VaultKind = 'env' | 'secret'
 // updatedAt changes on every save: an approved action that types an entry is refused if the entry
@@ -74,9 +75,16 @@ async function readEntries(): Promise<VaultEntry[]> {
   return [...found.values()].sort((x, y) => (before.indexOf(x.id) + 1 || 1e9) - (before.indexOf(y.id) + 1 || 1e9) || x.name.localeCompare(y.name))
 }
 
-const valueOf = async (e: VaultEntry) => {
-  const v = (await where(e.remember).get(valueKey(e.id, e.rev)))[valueKey(e.id, e.rev)]
-  return typeof v === 'string' ? v : undefined
+// A record's value. A remembered Secret is sealed while a passphrase is set: opened here, or Locked.
+async function valueOf(e: VaultEntry) {
+  const k = valueKey(e.id, e.rev)
+  const v = (await where(e.remember).get(k))[k]
+  if (typeof v === 'string' || v === undefined) return v as string | undefined
+  if (!e.remember) return undefined
+  const opened = await openFromLocal(k, v)
+  if (opened.locked) throw new Locked(e.name)
+  if (opened.unreadable) throw new Error(`${e.name} could not be read: it was changed or damaged. Replace it in Settings → Vault.`)
+  return opened.value
 }
 
 // Remove this entry's records older than `than`, in both areas, read fresh. Records are never
@@ -153,14 +161,24 @@ export function saveEntry(input: { id?: string, name: string, kind: VaultKind, r
     const meta: VaultEntry = { id, name: input.name, kind: input.kind, remember: input.remember, updatedAt, rev }
     if (old?.kind === 'secret' && input.value !== undefined) await retire(old)
     const into = where(input.remember)
+    // Under the protection lock, so a conversion never runs between reading the state and writing.
     try {
-      await into.set({ [valueKey(id, rev)]: value, [metaKey(id, rev)]: meta })
+      const write = async () => {
+        const stored = input.remember && input.kind === 'secret' ? await sealForLocal(valueKey(id, rev), value!, input.name) : value
+        await into.set({ [valueKey(id, rev)]: stored, [metaKey(id, rev)]: meta })
+      }
+      // Remembered records are what a conversion reads, so they are written under its lock.
+      await (input.remember ? protectedWrite(write) : write())
     } catch (e) {
       await loadVault().catch(() => {})
       throw e
     }
+    // Cleanup needs no lock: records are immutable and re-read here. A conversion running meanwhile
+    // can write back only a value (never its metadata), which its sweep removes as an orphan.
     const left = await removeOlder(id, meta)
-    if (!input.remember && left.some(r => r.remember)) {
+    // Only a complete remembered record could come back after a restart; a leftover value without
+    // metadata never becomes an entry again.
+    if (!input.remember && left.some(r => r.remember && r.updatedAt >= 0)) {
       await into.remove([metaKey(id, rev), valueKey(id, rev)]).catch(() => {})
       await loadVault().catch(() => {})
       throw new Error(`${input.name} could not be removed from this device, so it is still remembered. Nothing changed. Try again.`)
@@ -183,7 +201,7 @@ export function removeEntry(id: string) {
 }
 
 async function retire(e: VaultEntry) {
-  const v = await valueOf(e)
+  const v = await valueOf(e).catch(() => undefined)
   if (!v) return
   const list = ((await session().get(RETIRED))[RETIRED] as string[] | undefined) ?? []
   if (!list.includes(v)) await session().set({ [RETIRED]: [...list, v].slice(-MAX_RETIRED) }).catch(() => {})
@@ -220,8 +238,19 @@ export async function secretValues(): Promise<string[]> {
   const out: string[] = [...(((await session().get(RETIRED))[RETIRED] as string[] | undefined) ?? [])]
   for (const r of await readRecords()) {
     if (r.kind !== 'secret') continue
-    const v = (await r.where.get(valueKey(r.id, r.rev)))[valueKey(r.id, r.rev)]
+    const k = valueKey(r.id, r.rev)
+    let v = (await r.where.get(k))[k]
+    // A sealed value while locked cannot be typed, so it cannot newly reach a page; values typed
+    // before a lock were kept for redaction by lockNow.
+    if (v !== undefined && typeof v !== 'string') v = (await openFromLocal(k, v)).value
     if (typeof v === 'string' && v.length && !out.includes(v)) out.push(v)
   }
   return out
+}
+
+// Keep values for redaction for the rest of this browser session (session storage only).
+export async function retainForRedaction(values: string[]) {
+  const list = ((await session().get(RETIRED))[RETIRED] as string[] | undefined) ?? []
+  const next = [...list, ...values.filter(v => v && !list.includes(v))].slice(-MAX_RETIRED)
+  if (next.length !== list.length) await session().set({ [RETIRED]: next })
 }

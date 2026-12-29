@@ -2,6 +2,7 @@ import { ref, toRaw } from 'vue'
 import { forgetMcpConnections, type McpServer } from './mcp.ts'
 import { exclusive } from './saves.ts'
 import { area, getAll, keysWith, migrate, session } from './store.ts'
+import { Locked, openFromLocal, protectedWrite, refreshLock, sealForLocal } from './unlock.ts'
 
 // Providers are any OpenAI-compatible endpoint: a LiteLLM-style gateway, api.openai.com, etc.
 // Like magnet-to-qbit, a remembered key lives in chrome.storage.local (this Chrome profile);
@@ -30,13 +31,17 @@ const DEFAULTS: Settings = { providers: [], providerId: null, model: null, syste
 
 export const settings = ref<Settings>({ ...DEFAULTS })
 export const keys = ref<Record<string, string>>({})
+// Remembered credentials sealed by a passphrase this session has not unlocked: present, not usable.
+export const lockedKeys = ref<Set<string>>(new Set())
+// Stored credentials that could not be opened (damaged): never treated as empty.
+export const unreadableKeys = ref<Set<string>>(new Set())
 export const loaded = ref(false)
 
 // Stored one key per field and per item (store.ts), so two panels changing different things never
 // overwrite each other. Every panel reloads from storage when any of these keys change.
 const PREFS = ['providerId', 'model', 'systemPrompt', 'permissionMode'] as const
 
-async function readStored(): Promise<{ value: Settings, creds: Record<string, string> }> {
+async function readStored(): Promise<{ value: Settings, creds: Record<string, string>, locked: Set<string>, unreadable: Set<string> }> {
   const prefs = await getAll<unknown>('pref:')
   const providers = [...(await getAll<Provider>('provider:')).values()]
   const mcpServers = [...(await getAll<McpServer>('mcp:')).values()]
@@ -44,8 +49,17 @@ async function readStored(): Promise<{ value: Settings, creds: Record<string, st
   const value: Settings = { ...DEFAULTS, providers, mcpServers, allowedTools }
   for (const f of PREFS) if (prefs.has(f)) (value as any)[f] = prefs.get(f)
   // Remembered first, then session, so an unremembered (newer) key wins if both exist mid-change.
-  const creds = Object.fromEntries([...(await getAll<string>('cred:')), ...(await getAll<string>('cred:', session()))])
-  return { value, creds }
+  const creds: Record<string, string> = {}
+  const locked = new Set<string>(), unreadable = new Set<string>()
+  const state = await refreshLock()
+  for (const [id, stored] of await getAll<unknown>('cred:')) {
+    const o = await openFromLocal(`cred:${id}`, stored, state)
+    if (o.value !== undefined) creds[id] = o.value
+    else if (o.locked) locked.add(id)
+    else unreadable.add(id)
+  }
+  for (const [id, v] of await getAll<string>('cred:', session())) if (typeof v === 'string') { creds[id] = v; locked.delete(id); unreadable.delete(id) }
+  return { value, creds, locked, unreadable }
 }
 
 // The order items were added in, so the lists do not jump around on reload.
@@ -58,18 +72,20 @@ export async function loadSettings() {
   loaded.value = true
 }
 async function reload() {
-  const { value, creds } = await readStored()
+  const { value, creds, locked, unreadable } = await readStored()
   value.providers = byOrder(value.providers, settings.value.providers)
   value.mcpServers = byOrder(value.mcpServers, settings.value.mcpServers)
   settings.value = value
   keys.value = creds
+  lockedKeys.value = locked
+  unreadableKeys.value = unreadable
 }
 
-const watched = /^(pref|provider|mcp|allow|cred):/
+const watched = /^(pref|provider|mcp|allow|cred|lock):/
 if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
   chrome.storage.onChanged.addListener(changes => {
     if (!loaded.value || !Object.keys(changes).some(k => watched.test(k))) return
-    if (Object.keys(changes).some(k => /^(mcp|cred):/.test(k))) forgetMcpConnections()
+    if (Object.keys(changes).some(k => /^(mcp|cred|lock):/.test(k))) forgetMcpConnections()
     // Queued behind this panel's own writes: a reload that read storage while a save was half done
     // (its key written, its item not yet) would replace the in-memory list with the older one, and
     // the next save, which writes the difference, would then delete the item it never saw.
@@ -108,14 +124,18 @@ async function writeSettings() {
 
 // Provider API keys and MCP server tokens: one key per credential, in local storage when remembered
 // and session storage otherwise, never in both.
+// A remembered one is sealed while a passphrase is set, and refused while locked (unlock.ts).
 async function writeKey(id: string, remember: boolean, key: string) {
   const [into, other] = remember ? [area(), session()] : [session(), area()]
-  if (key) await into.set({ [`cred:${id}`]: key })
-  await other.remove(`cred:${id}`)
-  if (!key) await into.remove(`cred:${id}`)
+  // Local changes under the conversion lock, so a conversion never writes back a key removed here.
+  await protectedWrite(async () => {
+    if (key) await into.set({ [`cred:${id}`]: remember ? await sealForLocal(`cred:${id}`, key, 'This key') : key })
+    await other.remove(`cred:${id}`)
+    if (!key) await into.remove(`cred:${id}`)
+  })
 }
 async function dropKey(id: string) {
-  await area().remove(`cred:${id}`)
+  await protectedWrite(() => area().remove(`cred:${id}`))
   await session().remove(`cred:${id}`)
 }
 
@@ -126,6 +146,9 @@ async function dropKey(id: string) {
 async function saveWithKey<T extends { id: string, remember: boolean }>(item: T, key: string, apply: (next: T, oldId: string) => void) {
   return exclusive(async () => {
     const oldId = item.id
+    // An edit made while its stored key is locked would save it without the key.
+    if (oldId && !key && lockedKeys.value.has(oldId)) throw new Locked('Its key')
+    if (oldId && !key && unreadableKeys.value.has(oldId)) throw new Error('Its saved key could not be read. Enter it again to replace it.')
     const next = { ...item, id: crypto.randomUUID() }
     try {
       await writeKey(next.id, next.remember, key)
@@ -191,6 +214,14 @@ export function removeMcpServer(id: string) {
   }).finally(forgetMcpConnections)
 }
 
+// The credential for a provider or MCP server, for a request. Throws while it is locked or damaged,
+// before anything is sent, so a request never goes out without the key it should carry.
+export function usableKey(id: string) {
+  if (lockedKeys.value.has(id)) throw new Locked('This key')
+  if (unreadableKeys.value.has(id)) throw new Error('This key could not be read: it was changed or damaged. Enter it again in Settings.')
+  return keys.value[id] ?? ''
+}
+
 export function normalizeBaseUrl(url: string) {
   return url.trim().replace(/\/+$/, '').replace(/\/(chat\/completions|models)$/, '')
 }
@@ -235,7 +266,7 @@ export async function loadModels(provider: Provider, refresh = false) {
       return cached
     }
   }
-  const list = await listModels(provider.baseUrl, keys.value[provider.id] ?? '')
+  const list = await listModels(provider.baseUrl, usableKey(provider.id))
   models.value = { ...models.value, [provider.id]: list }
   // The list is usable even if caching it fails; that is reported as a cache failure, not a
   // settings failure, and the next refresh tries again.

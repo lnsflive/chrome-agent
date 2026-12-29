@@ -251,7 +251,9 @@ checks that the model read the colour from the screenshot.
 
 `pnpm e2e` then runs three more suites against the mock provider: save failures and two panels
 (`tests/e2e-storage.mjs`), Settings navigation and editors (`tests/e2e-settings.mjs`), and the
-vault (`tests/e2e-vault.mjs`). The vault suite uses a fresh synthetic value on two sample sites in
+vault (`tests/e2e-vault.mjs`), and passphrase protection (`tests/e2e-lock.mjs`: set, lock,
+unlock, wrong passphrase, restart, two panels, change and remove, checking local storage for
+plaintext throughout). The vault suite uses a fresh synthetic value on two sample sites in
 all three modes and checks that it never reaches a provider request, the screen, a tool result,
 a saved chat, a draft, a title or an export, and that a refused screenshot sends no image.
 
@@ -266,13 +268,20 @@ shortcut are Chrome's own.
 - Providers, the chosen model and chats are stored in `chrome.storage.local`. Screenshots are not
   saved with chats.
 - API keys are stored in `chrome.storage.local` when **Remember key on this device** is on, and in
-  `chrome.storage.session` otherwise, which Chrome clears when it closes. Either way the key is
-  plain text inside your Chrome profile, readable by anyone with access to your account on the
-  machine. Removing a provider deletes its key. MCP server tokens are kept the same way.
+  `chrome.storage.session` otherwise, which Chrome clears when it closes. Without a passphrase a
+  remembered key is plain text inside your Chrome profile, readable by anyone with access to your
+  account on the machine. Removing a provider deletes its key. MCP server tokens are kept the
+  same way.
 - Vault entries are kept in `chrome.storage.session` unless **Remember on this device** is on,
-  then in `chrome.storage.local`, as plain text inside your Chrome profile until passphrase
-  protection exists. Secrets are never shown again after saving and are removed from what the
-  model receives, the chat, history and exports. A site you fill a value into can read it.
+  then in `chrome.storage.local`. Secrets are never shown again after saving and are removed from
+  what the model receives, the chat, history and exports. A site you fill a value into can read it.
+- **Passphrase** (Settings) encrypts remembered API keys, MCP tokens and vault secrets with
+  AES-GCM under a key derived from your passphrase (PBKDF2-SHA-256, 600,000 iterations). The
+  passphrase is never stored. Unlocking lasts until Chrome closes or you lock it; while locked,
+  chats and MCP tools that need a protected key do not run. Env values, entry names, settings and
+  chats stay readable. There is no recovery: if you forget it, remove the protected items and
+  enter them again. Removing the passphrase makes those items plain text again. Earlier
+  unencrypted copies may remain on disk until the browser reuses that space.
 - The extension asks for access to all sites so it can read and capture any tab you ask about,
   run a site's WebMCP actions, and click or type in a tab after you confirm each one. A page action is the site's own code
   and can change things on that site (add to a cart, save a record) as your signed-in user.

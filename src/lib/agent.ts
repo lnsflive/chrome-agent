@@ -5,7 +5,7 @@ import { callPageTool, listPageTools } from './webmcp.ts'
 import { act, describeTarget, KEYS, typingRefusal, validateAction, type InputAction } from './input.ts'
 import { entries as vaultEntries, loadVault } from './vault.ts'
 import { currentSecrets, exactUrl, scrub, scrubText } from './redact.ts'
-import { keys, normalizeBaseUrl, settings, type Provider } from './settings.ts'
+import { normalizeBaseUrl, settings, usableKey, type Provider } from './settings.ts'
 import { callMcpTool, listMcpTools } from './mcp.ts'
 import { inputRisk, isStillAllowed, mcpToolKey, pageToolKey, permissionMode, storedSettings, toolRisk } from './permissions.ts'
 
@@ -13,7 +13,7 @@ import { inputRisk, isStillAllowed, mcpToolKey, pageToolKey, permissionMode, sto
 function mcpServer(name: string) {
   const server = settings.value.mcpServers.find(s => s.name === name) ?? settings.value.mcpServers.find(s => s.name.toLowerCase() === name.toLowerCase())
   if (!server) throw new Error(`No MCP server named "${name}". Servers: ${settings.value.mcpServers.map(s => s.name).join(', ') || 'none (add one in Settings)'}`)
-  return { server, token: keys.value[server.id] ?? '' }
+  return { server, token: usableKey(server.id) }
 }
 
 const short = (s: string) => s.length > 240 ? `${s.slice(0, 240)}…` : s
@@ -140,7 +140,7 @@ export const tools = guarded({
       return {
         servers: await Promise.all(servers.map(async (s) => {
           try {
-            const list = await listMcpTools(s, keys.value[s.id] ?? '')
+            const list = await listMcpTools(s, usableKey(s.id))
             if (names?.length) return { server: s.name, tools: list.filter(t => names.includes(t.name)) }
             return { server: s.name, tools: list.map(t => ({ name: t.name, description: short(t.description), readOnly: t.readOnly })) }
           } catch (e) {

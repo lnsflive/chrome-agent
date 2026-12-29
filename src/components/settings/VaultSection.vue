@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { lockState } from '../../lib/unlock'
 import { onMounted, ref, watch } from 'vue'
 import { duplicates, entries, envValue, loadVault, placeholder, removeEntry, type VaultEntry } from '../../lib/vault'
 import { track } from '../../lib/saves'
@@ -20,7 +21,7 @@ watch(entries, async list => {
   envShown.value = next
 }, { immediate: true, deep: true })
 const detail = (e: VaultEntry) => {
-  const kept = e.remember ? 'Remembered' : e.lingering ? 'Session, an older copy is still on this device: save again' : 'Session'
+  const kept = e.remember ? (e.kind === 'secret' && lockState.value !== 'off' ? (lockState.value === 'locked' ? 'Encrypted · Locked' : 'Encrypted') : 'Remembered') : e.lingering ? 'Session, an older copy is still on this device: save again' : 'Session'
   if (duplicates().has(e.name)) return `Duplicate name: rename or remove one · ${e.kind === 'env' ? 'Env' : 'Secret'} · ${kept}`
   return e.kind === 'env' ? `Env · ${kept} · ${envShown.value[e.id] ?? ''}` : `Secret · ${kept} · ••••••••`
 }

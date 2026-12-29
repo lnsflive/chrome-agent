@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { lockState } from '../../lib/unlock'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { entries, envValue, MIN_SECRET, placeholder, saveEntry, validate, type VaultEntry, type VaultKind } from '../../lib/vault'
 import { forget, track } from '../../lib/saves'
@@ -116,7 +117,7 @@ const otherNames = computed(() => entries.value.filter(e => e.id !== existing?.i
       <USwitch
         v-model="remember"
         label="Remember on this device"
-        :description="remember ? 'Saved unencrypted in this Chrome profile.' : 'Only available this session.'"
+        :description="remember ? (lockState === 'off' ? 'Saved unencrypted in this Chrome profile.' : kind === 'secret' ? 'Saved encrypted with your passphrase.' : 'Saved in this Chrome profile. Env values are not encrypted.') : 'Only available this session.'"
       />
 
       <div class="flex items-center gap-2 text-sm">
