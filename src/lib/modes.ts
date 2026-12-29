@@ -10,7 +10,7 @@ export type Mode = Settings['permissionMode']
 export const MODES: Record<Mode, { label: string, icon: string, description: string }> = {
   manual: { label: 'Manual', icon: 'i-lucide-hand', description: 'Asks before every click, type, page action or tool that can change something.' },
   auto: { label: 'Auto', icon: 'i-lucide-fast-forward', description: 'Runs on its own and pauses to ask if anything looks unsafe, like sending, deleting or paying.' },
-  full: { label: 'Full access', icon: 'i-lucide-shield-off', description: 'Runs everything without asking, including sending and deleting. Password and payment fields are still refused.' }
+  full: { label: 'Full access', icon: 'i-lucide-shield-off', description: 'Runs everything without asking, including sending and deleting. Password fields take only vault secrets; payment and one-time-code fields are still refused.' }
 }
 export const MODE_ORDER: Mode[] = ['manual', 'auto', 'full']
 

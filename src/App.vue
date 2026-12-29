@@ -8,6 +8,8 @@ import { loadSettings, loaded, settings } from './lib/settings'
 import { branchChat, chatToJson, chatToMarkdown, deleteChat, fileName, lastOpen, listChats, loadChat, pinChat, pinWhenSaved, rememberOpen, renameChat, titleFrom, type ChatSummary } from './lib/history'
 import { forget, track, unsavedChats, unsavedDrafts } from './lib/saves'
 import SaveFailures from './components/SaveFailures.vue'
+import { currentSecrets, scrub, scrubText } from './lib/redact'
+import { loadVault } from './lib/vault'
 
 const view = ref<'chat' | 'settings'>('chat')
 // Settings opens on its index, or on Providers when there is no provider yet (first run).
@@ -31,6 +33,8 @@ const refreshHistory = async () => {
 // Closing and reopening the panel comes back to the chat that was open.
 onMounted(async () => {
   await loadSettings()
+  // Names and kinds, for confirm cards; kept current from storage changes (vault.ts).
+  await loadVault().catch(() => {})
   await refreshHistory()
   const last = await lastOpen()
   if (last) {
@@ -117,12 +121,14 @@ const exportItems = computed(() => [[
   { label: 'Markdown (.md)', icon: 'i-lucide-file-text', onSelect: () => exportChat('md') },
   { label: 'JSON (.json)', icon: 'i-lucide-file-json', onSelect: () => exportChat('json') }
 ]])
-function exportChat(format: 'md' | 'json') {
-  const messages = chatView.value?.messages() ?? []
+// Exports are scrubbed of vault secrets like everything saved (redact.ts).
+async function exportChat(format: 'md' | 'json') {
+  const secrets = await currentSecrets()
+  const messages = scrub(chatView.value?.messages() ?? [], secrets)
   if (!messages.length) return
-  const title = temporary.value ? 'Temporary chat' : current.value?.title ?? 'Chat'
+  const title = scrubText(temporary.value ? 'Temporary chat' : current.value?.title ?? 'Chat', secrets)
   const model = current.value?.model ?? settings.value.model ?? undefined
-  const body = format === 'md' ? chatToMarkdown(title, messages, model) : chatToJson(title, messages, model)
+  const body = scrubText(format === 'md' ? chatToMarkdown(title, messages, model) : chatToJson(title, messages, model), secrets)
   const url = URL.createObjectURL(new Blob([body], { type: format === 'md' ? 'text/markdown' : 'application/json' }))
   const a = Object.assign(document.createElement('a'), { href: url, download: fileName(title, format) })
   a.click()

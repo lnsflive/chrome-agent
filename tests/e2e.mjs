@@ -418,8 +418,8 @@ try {
     await prompt.fill('Type "hunter2" into the password')
     await prompt.press('Enter')
     await card.waitFor({ timeout: 30000 })
-    await panel.waitForFunction(() => /never allowed/.test(document.querySelector('[data-input-confirm]')?.innerText ?? ''), null, { timeout: 5000 })
-    check('typing into a password field cannot be run', await card.getByRole('button', { name: 'Run' }).isDisabled() && (await room.locator('input[type=password]').inputValue()) === '')
+    await panel.waitForFunction(() => /Only a vault secret/.test(document.querySelector('[data-input-confirm]')?.innerText ?? ''), null, { timeout: 5000 })
+    check('typing plain text into a password field cannot be run', await card.getByRole('button', { name: 'Run' }).isDisabled() && (await room.locator('input[type=password]').inputValue()) === '')
     await card.getByRole('button', { name: 'Decline' }).click()
     await waitForReply(panel, 6)
 
@@ -483,7 +483,7 @@ try {
     await prompt.fill('Type "hunter2" into the password')
     await prompt.press('Enter')
     reply = await waitForReply(panel, 10)
-    check('Full access still refuses password fields', (await room.locator('input[type=password]').inputValue()) === '' && /did not work|never allowed/i.test(await reply.innerText()), (await reply.innerText()).slice(0, 100))
+    check('Full access still refuses plain text in password fields', (await room.locator('input[type=password]').inputValue()) === '' && /did not work|Only a vault secret/i.test(await reply.innerText()), (await reply.innerText()).slice(0, 100))
     await room.close()
     await setMode('Manual')
   }

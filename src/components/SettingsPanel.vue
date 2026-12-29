@@ -8,6 +8,9 @@ import ProviderEditor from './settings/ProviderEditor.vue'
 import McpEditor from './settings/McpEditor.vue'
 import PermissionsSection from './settings/PermissionsSection.vue'
 import InstructionsSection from './settings/InstructionsSection.vue'
+import VaultSection from './settings/VaultSection.vue'
+import VaultEditor from './settings/VaultEditor.vue'
+import { entries as vault, loadVault, type VaultEntry } from '../lib/vault'
 import { toolCounts } from './settings/state'
 
 // Settings is a stack of screens: the index, a section, an editor. Back (and Escape, once no menu or
@@ -19,6 +22,8 @@ type Screen =
   | { name: 'mcp' }
   | { name: 'permissions' }
   | { name: 'instructions' }
+  | { name: 'vault' }
+  | { name: 'vault-entry', id?: string }
   | { name: 'provider', id?: string, preset?: { name: string, baseUrl: string } }
   | { name: 'mcp-server', id?: string }
 
@@ -103,6 +108,7 @@ function onKey(e: KeyboardEvent) {
   back()
 }
 onMounted(() => {
+  loadVault()
   window.addEventListener('keydown', onKey)
   nextTick(() => heading.value?.focus())
 })
@@ -110,29 +116,32 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
 
 // An entry removed in another panel closes its editor here. A save in this editor replaces the
 // entry under a fresh id (settings.ts), so it is not a removal.
-watch(() => [settings.value.providers.map(p => p.id).join(), settings.value.mcpServers.map(m => m.id).join()], () => {
+watch(() => [settings.value.providers.map(p => p.id).join(), settings.value.mcpServers.map(m => m.id).join(), vault.value.map(e => e.id).join()], () => {
   const s = screen.value
   if (page.value?.saving) return
+  if (s.name === 'vault-entry' && s.id && !vault.value.some(e => e.id === s.id)) pop()
   if (s.name === 'provider' && s.id && !settings.value.providers.some(p => p.id === s.id)) pop()
   if (s.name === 'mcp-server' && s.id && !settings.value.mcpServers.some(m => m.id === s.id)) pop()
 })
 
 const titles: Record<Screen['name'], string> = {
-  index: 'Settings', providers: 'Providers', mcp: 'MCP servers', permissions: 'Permissions', instructions: 'Instructions', provider: 'Provider', 'mcp-server': 'MCP server'
+  index: 'Settings', providers: 'Providers', mcp: 'MCP servers', permissions: 'Permissions', instructions: 'Instructions', provider: 'Provider', 'mcp-server': 'MCP server', vault: 'Vault', 'vault-entry': 'Vault entry'
 }
 const title = computed(() => {
   const s = screen.value
   if (s.name === 'provider') return s.id ? 'Edit provider' : 'Add provider'
   if (s.name === 'mcp-server') return s.id ? 'Edit MCP server' : 'Add MCP server'
+  if (s.name === 'vault-entry') return s.id ? 'Edit entry' : 'Add entry'
   return titles[s.name]
 })
 // An editor works on the entry as it was when opened: saving replaces it under a new id.
-const opened = ref<{ provider?: Provider, server?: McpServer }>({})
+const opened = ref<{ provider?: Provider, server?: McpServer, entry?: VaultEntry }>({})
 watch(() => stack.value.length, () => {
   const s = screen.value
   opened.value = {
     provider: s.name === 'provider' && s.id ? settings.value.providers.find(p => p.id === s.id) : undefined,
-    server: s.name === 'mcp-server' && s.id ? settings.value.mcpServers.find(m => m.id === s.id) : undefined
+    server: s.name === 'mcp-server' && s.id ? settings.value.mcpServers.find(m => m.id === s.id) : undefined,
+    entry: s.name === 'vault-entry' && s.id ? vault.value.find(e => e.id === s.id) : undefined
   }
 })
 
@@ -150,6 +159,7 @@ const count = (n: number, one: string, many: string) => n ? `${n} ${n === 1 ? on
         <UButton icon="i-lucide-plus" label="Add" size="sm" variant="soft" aria-label="Add provider" />
       </UDropdownMenu>
       <UButton v-else-if="screen.name === 'mcp'" icon="i-lucide-plus" label="Add" size="sm" variant="soft" aria-label="Add MCP server" @click="open({ name: 'mcp-server' })" />
+      <UButton v-else-if="screen.name === 'vault'" icon="i-lucide-plus" label="Add" size="sm" variant="soft" aria-label="Add vault entry" @click="open({ name: 'vault-entry' })" />
     </header>
 
     <div ref="body" class="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
@@ -157,6 +167,7 @@ const count = (n: number, one: string, many: string) => n ? `${n} ${n === 1 ? on
         <SettingsRow row="providers" icon="i-lucide-server" label="Providers" :detail="count(settings.providers.length, 'provider', 'providers')" @open="open({ name: 'providers' }, 'providers')" />
         <SettingsRow row="mcp" icon="i-lucide-plug" label="MCP servers" :detail="count(settings.mcpServers.length, 'server', 'servers')" @open="open({ name: 'mcp' }, 'mcp')" />
         <SettingsRow row="permissions" icon="i-lucide-shield-check" label="Permissions" :value="MODES[currentMode()].label" @open="open({ name: 'permissions' }, 'permissions')" />
+        <SettingsRow row="vault" icon="i-lucide-key-round" label="Vault" :detail="vault.length ? `${vault.length} ${vault.length === 1 ? 'entry' : 'entries'}` : 'None yet'" @open="open({ name: 'vault' }, 'vault')" />
         <SettingsRow row="instructions" icon="i-lucide-message-square-text" label="Instructions" :detail="settings.systemPrompt ? 'On' : 'None'" @open="open({ name: 'instructions' }, 'instructions')" />
       </nav>
 
@@ -207,6 +218,8 @@ const count = (n: number, one: string, many: string) => n ? `${n} ${n === 1 ? on
 
       <PermissionsSection v-else-if="screen.name === 'permissions'" />
       <InstructionsSection v-else-if="screen.name === 'instructions'" ref="page" />
+      <VaultSection v-else-if="screen.name === 'vault'" @edit="id => open({ name: 'vault-entry', id }, `vault:${id}`)" />
+      <VaultEditor v-else-if="screen.name === 'vault-entry'" ref="page" :key="screen.id ?? 'new'" :entry="opened.entry" @done="saved('vault')($event)" @cancel="pop()" />
       <ProviderEditor v-else-if="screen.name === 'provider'" ref="page" :key="screen.id ?? 'new'" :provider="opened.provider" :preset="screen.preset" @done="saved('provider')($event)" @cancel="pop()" />
       <McpEditor v-else-if="screen.name === 'mcp-server'" ref="page" :key="screen.id ?? 'new'" :server="opened.server" @done="saved('mcp')($event)" @cancel="pop()" />
     </div>

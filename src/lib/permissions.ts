@@ -42,7 +42,8 @@ export async function isStillAllowed(key: string) {
 
 // Auto mode: an action runs on its own unless it looks unsafe, and then it pauses for Run with the
 // reason. Unsafe means it sends or submits something, or its name says it deletes, pays, buys,
-// publishes, signs out or similar. Password and payment fields are refused in either mode.
+// publishes, signs out or similar. In every mode a password field takes only a vault secret, and
+// payment and one-time-code fields take nothing (input.ts).
 const RISKY = /\b(delete|remove|erase|destroy|drop|clear|reset|wipe|purge|send|submit|post|publish|share|reply|pay|buy|purchase|order|checkout|check out|transfer|donate|subscribe|unsubscribe|confirm|approve|accept|sign out|log ?out|sign up|register|cancel|close account|deactivate|merge|deploy|revoke|ban|kick)\b/i
 const words = (s: string) => s.replace(/[_\-.]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2')
 export function riskyName(name: string) {

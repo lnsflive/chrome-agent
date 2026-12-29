@@ -87,18 +87,29 @@ It can also use the tools of MCP servers you add, such as your own services.
   submit button or a control named like delete, clear, send, pay, buy, publish or sign out, a tool
   that says it is destructive or is named that way, or an element it could not check. **Manual**
   asks before every action that can change something. **Full access** never asks, including for
-  sending and deleting, and the picker turns amber while it is on. Read-only tools never ask, and
-  password and payment fields are refused in every mode.
+  sending and deleting, and the picker turns amber while it is on. Read-only tools never ask,
+  password fields take only a vault secret, and payment and one-time-code fields are refused in
+  every mode.
 - **Click and type.** When a page offers no WebMCP action, the model can click a control, type
   into a field (inputs, React-style fields, contenteditable composers like chat apps), pick an
   option, or press a key such as Enter. Reading a tab lists its visible controls by number, and
   the model names one by that number. When an action asks (always in Manual, when it looks unsafe
   in Auto), the card shows the element, the tab, its address and the exact text, and it runs only
   after **Run**. There is no **Always allow** for these. If the tab
-  has moved to another page by then, it is refused. Password, payment and one-time-code fields
-  are never typed into. Input is sent as DOM events, so a few pages that require real keyboard or
+  has moved to another page by then, it is refused. Payment and one-time-code fields are never
+  typed into, and a password field takes only a vault secret. Input is sent as DOM events, so a few pages that require real keyboard or
   mouse input, canvas apps, drag and drop, file uploads and cross-site iframes are out of reach.
   Page text is treated as data, never as instructions to the model.
+- **Vault.** A personal .env for every site, under **Vault** in Settings. An **Env** entry is a
+  visible value, such as a base URL or a username; a **Secret** is write-only once saved. The
+  model sees names and kinds only (`vault_keys`) and writes a placeholder: `{{env:BASE_URL}}/login`
+  inside ordinary text, or `{{vault:LOGIN_PASSWORD}}` as the whole text of a password or API key
+  field. The value is filled in when the action runs, under the same permission mode and card as
+  any other typing, with no site list. Secrets are removed from everything the model reads, the
+  chat, saved history and exports, and a page a secret was typed into is never screenshotted.
+  Entries are kept for the session unless **Remember on this device** is on. Any site you fill a
+  value into can read it, and a page can try to steer the model, so keep only what you would type
+  there yourself.
 - **MCP servers.** Add any MCP server that speaks Streamable HTTP, with an optional bearer token,
   under **MCP servers** in Settings. Saving checks the connection and shows how many tools it has.
   The model lists them with `mcp_tools` and calls one with `call_mcp_tool`, naming the server by
@@ -226,17 +237,23 @@ tool runs without asking, and that a tool that writes waits for **Run** and does
 that Settings lists and removes allowed actions, and that **Copy** copies the reply. On a sample
 chat room it checks that typing waits for **Run** and shows the element, page and exact text,
 offers no **Always allow**, sends a message through a contenteditable composer with Enter, types
-into a field that listens for input events, does nothing after **Decline**, cannot run on a
-password field, and is refused once the tab has navigated. The permission mode defaults to Auto and is saved; in
+into a field that listens for input events, does nothing after **Decline**, refuses literal text
+in a password field, and is refused once the tab has navigated. The permission mode defaults to Auto and is saved; in
 Auto, typing runs without a card, while sending, a button named Clear and similar pause with the
 reason, and a non-destructive MCP tool runs at once; Full access sends without a card and still
-refuses a password field. The rest of the run uses Manual. The shop page uses Chrome's API when it is enabled and a
+refuses literal text in a password field. The rest of the run uses Manual. The shop page uses Chrome's API when it is enabled and a
 stand-in with the same shape otherwise. It also checks model discovery, that the key is stored but never
 displayed, and that chats are saved. Set `CA_CHROME` to choose the browser binary. Screenshots
 from the run are written to `.probe/`.
 
 With the test server, the screenshot check confirms the tool ran. With a real vision model it also
 checks that the model read the colour from the screenshot.
+
+`pnpm e2e` then runs three more suites against the mock provider: save failures and two panels
+(`tests/e2e-storage.mjs`), Settings navigation and editors (`tests/e2e-settings.mjs`), and the
+vault (`tests/e2e-vault.mjs`). The vault suite uses a fresh synthetic value on two sample sites in
+all three modes and checks that it never reaches a provider request, the screen, a tool result,
+a saved chat, a draft, a title or an export, and that a refused screenshot sends no image.
 
 Known limits: Chrome does not let extensions read `chrome://` pages or the Chrome Web Store. The
 panel was tested as an extension page in Chromium; docked side-panel behaviour and the keyboard
@@ -252,6 +269,10 @@ shortcut are Chrome's own.
   `chrome.storage.session` otherwise, which Chrome clears when it closes. Either way the key is
   plain text inside your Chrome profile, readable by anyone with access to your account on the
   machine. Removing a provider deletes its key. MCP server tokens are kept the same way.
+- Vault entries are kept in `chrome.storage.session` unless **Remember on this device** is on,
+  then in `chrome.storage.local`, as plain text inside your Chrome profile until passphrase
+  protection exists. Secrets are never shown again after saving and are removed from what the
+  model receives, the chat, history and exports. A site you fill a value into can read it.
 - The extension asks for access to all sites so it can read and capture any tab you ask about,
   run a site's WebMCP actions, and click or type in a tab after you confirm each one. A page action is the site's own code
   and can change things on that site (add to a cart, save a record) as your signed-in user.

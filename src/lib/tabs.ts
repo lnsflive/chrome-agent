@@ -67,11 +67,33 @@ export async function readTab(tabId: number, maxChars = 40000) {
   return { tabId, ...result.result, elements: await listElements(tabId).catch(() => []) }
 }
 
+// Documents a vault secret was typed into. Masking a secret in pixels is not reliable, so these are
+// never captured. Kept in session storage (every panel sees them, gone when Chrome closes) and keyed
+// by Chrome's document id: a navigation makes a new document, which starts unprotected.
+const PROTECTED = 'protectedDocs'
+const MAX_PROTECTED = 200
+export async function protectDocument(documentId: string) {
+  const list = ((await chrome.storage.session.get(PROTECTED))[PROTECTED] as string[] | undefined) ?? []
+  if (!list.includes(documentId)) await chrome.storage.session.set({ [PROTECTED]: [...list, documentId].slice(-MAX_PROTECTED) })
+}
+
+// Runs inside the page: whether a field the extension typed a secret into is still there with a
+// value. The page itself could remove the mark, which is why the document id is what decides.
+function holdsVaultValue() {
+  return [...document.querySelectorAll<HTMLInputElement>('[data-chrome-agent-secret]')].some(el => !!el.value)
+}
+
 // captureVisibleTab can only capture the tab that is showing in its window, so switch to it
-// first and switch back afterwards.
+// first and switch back afterwards. A document a secret was typed into is never captured: nothing is
+// taken, so no image exists to leak. Checking needs no secret value in the page.
 export async function screenshotTab(tabId: number) {
   const tab = await chrome.tabs.get(tabId)
   if (!canRead(tab.url ?? '')) throw new Error(`Chrome does not let extensions capture ${tab.url}`)
+  const refuse = () => new Error('The screenshot was not taken: a value from the vault was typed into this page. Read the tab instead; vault values are removed from what read_tab returns.')
+  const [check] = await chrome.scripting.executeScript({ target: { tabId }, func: holdsVaultValue }).catch(() => [])
+  if (!check) throw refuse()
+  const list = ((await chrome.storage.session.get(PROTECTED))[PROTECTED] as string[] | undefined) ?? []
+  if (check.result !== false || list.includes(check.documentId)) throw refuse()
   const [previous] = await chrome.tabs.query({ active: true, windowId: tab.windowId })
   const switched = previous?.id !== tabId
   if (switched) {

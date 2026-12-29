@@ -74,7 +74,7 @@ try {
   await one.getByRole('button', { name: 'Back' }).click()
   check('first run: Back reaches the Settings index', (await screenOf(one)) === 'index')
   const rows = await one.locator('[data-settings-row]').evaluateAll(els => els.map(e => e.dataset.settingsRow))
-  check('index: lists Providers, MCP servers, Permissions and Instructions, and no Vault or Passphrase yet', JSON.stringify(rows) === '["providers","mcp","permissions","instructions"]', JSON.stringify(rows))
+  check('index: lists Providers, MCP servers, Permissions, Vault and Instructions, and no Passphrase yet', JSON.stringify(rows) === '["providers","mcp","permissions","vault","instructions"]', JSON.stringify(rows))
   check('index: shows the permission mode as text', /Auto/.test(await one.locator('[data-settings-row="permissions"]').innerText()))
   await shot(one, '02-index-empty')
   await one.getByRole('button', { name: 'Back' }).click()

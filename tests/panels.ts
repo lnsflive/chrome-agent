@@ -21,5 +21,8 @@ export async function panel() {
   const saves = await import(at('saves')) as typeof import('../src/lib/saves.ts')
   const settings = await import(at('settings')) as typeof import('../src/lib/settings.ts')
   const store = await import(at('store')) as typeof import('../src/lib/store.ts')
-  return { history, saves, settings, store }
+  const vault = await import(at('vault')) as typeof import('../src/lib/vault.ts')
+  const redact = await import(at('redact')) as typeof import('../src/lib/redact.ts')
+  const input = await import(at('input')) as typeof import('../src/lib/input.ts')
+  return { history, saves, settings, store, vault, redact, input }
 }

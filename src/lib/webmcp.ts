@@ -127,7 +127,9 @@ export async function listPageTools(tabId: number): Promise<PageToolList> {
 
 // The call is bound to the page it was confirmed for: if the tab has moved to another URL since
 // page_tools listed it, nothing runs (checked again inside the page to close the race).
-export async function callPageTool(tabId: number, url: string, name: string, input: Record<string, unknown> = {}, frame?: string) {
+export async function callPageTool(tabId: number, given: string, name: string, input: Record<string, unknown> = {}, frame?: string) {
+  const { exactUrl } = await import('./redact.ts')
+  const url = exactUrl(given)
   const tab = await chrome.tabs.get(tabId)
   if (!canRead(tab.url ?? '')) throw new Error(`Chrome does not let extensions run on ${tab.url}`)
   if ((tab.url ?? '').split('#')[0] !== url.split('#')[0])

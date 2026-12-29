@@ -1,11 +1,13 @@
 import type { UIMessage } from 'ai'
 import { exclusive } from './saves.ts'
 import { allKeys, area, getAll, keysWith } from './store.ts'
+import { currentSecrets, scrub, scrubText } from './redact.ts'
 
 // Conversations, one key per record (see store.ts): a chat's current messages are an immutable
 // revision written together with its pointer; title, pin and draft are their own keys; a deleted
 // chat has a tombstone that every read honours. Screenshot data URLs are dropped before saving:
-// they are large and the model already saw them.
+// they are large and the model already saw them. Everything written here, and every export, is
+// scrubbed of vault secrets (redact.ts): tool results already are, this covers what was typed.
 //
 // Writes from this panel run one at a time (saves.ts). Other panels write at the same time; the
 // layout makes that safe instead of a lock: no write rewrites a key another chat or field uses.
@@ -133,8 +135,9 @@ export function titleFrom(messages: UIMessage[]) {
 // in one write. Nothing is deleted here: if another panel wrote on top of the same revision, both
 // survive and the listing keeps the other as its own chat. A deleted chat is never written, and one
 // deleted while this write was in flight stays deleted (reads honour the tombstone).
-export const saveChat = (id: string, messages: UIMessage[], model?: string) => exclusive(async () => {
-  if (!messages.length || await isDeleted(id)) return
+export const saveChat = (id: string, raw: UIMessage[], model?: string) => exclusive(async () => {
+  if (!raw.length || await isDeleted(id)) return
+  const messages = scrub(raw, await currentSecrets())
   const { [meta(id)]: current, [PENDING_PIN]: pendingPin } = await area().get([meta(id), PENDING_PIN]) as { [k: string]: any }
   const rev = crypto.randomUUID()
   const base = seen.get(id) ?? current?.rev
@@ -162,13 +165,13 @@ export const pinChat = (id: string, pinned: boolean) => exclusive(async () => {
 
 export const renameChat = (id: string, title: string) => exclusive(async () => {
   if (!title.trim() || await isDeleted(id)) return
-  await area().set({ [titleKey(id)]: title.trim().slice(0, 80) })
+  await area().set({ [titleKey(id)]: scrubText(title.trim(), await currentSecrets()).slice(0, 80) })
 })
 
 // What was typed but not sent, per chat, so it survives closing the panel. Temporary chats keep none.
 export const saveDraft = (id: string, text: string) => exclusive(async () => {
   if (await isDeleted(id)) return
-  if (text) await area().set({ [draftKey(id)]: text })
+  if (text) await area().set({ [draftKey(id)]: scrubText(text, await currentSecrets()) })
   else await area().remove(draftKey(id))
 })
 export async function loadDraft(id: string): Promise<string> {
@@ -200,7 +203,9 @@ export const deleteChat = (id: string) => exclusive(async () => {
 
 // A new chat that starts with a copy of another's messages (up to the point it branched from),
 // named after it, and optionally with a message ready in its prompt box.
-export const branchChat = (messages: UIMessage[], from: string, model?: string, draft = '') => exclusive(async () => {
+export const branchChat = (raw: UIMessage[], rawFrom: string, model?: string, rawDraft = '') => exclusive(async () => {
+  const secrets = await currentSecrets()
+  const messages = scrub(raw, secrets), from = scrubText(rawFrom, secrets), draft = scrubText(rawDraft, secrets)
   const id = crypto.randomUUID(), rev = crypto.randomUUID()
   const records: Record<string, unknown> = {
     [body(id, rev)]: { messages: stripImages(messages) } satisfies Revision,

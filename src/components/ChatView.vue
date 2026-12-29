@@ -4,12 +4,14 @@ import { Chat } from '@ai-sdk/vue'
 import { getToolName, isReasoningUIPart, isTextUIPart, isToolUIPart, lastAssistantMessageIsCompleteWithApprovalResponses, type UIMessage } from 'ai'
 import { isPartStreaming, isToolStreaming } from '@nuxt/ui/utils/ai'
 import { createTransport } from '../lib/agent'
-import { describeTarget, validateAction, type InputAction } from '../lib/input'
+import { describeTarget, parsePlaceholders, typingRefusal, validateAction, type InputAction } from '../lib/input'
 import { allow, mcpToolKey, pageToolKey } from '../lib/permissions'
 import { keys, settings } from '../lib/settings'
 import type { TabInfo } from '../lib/tabs'
 import { loadDraft, saveChat, saveDraft } from '../lib/history'
 import { track, unsavedChats, unsavedDrafts } from '../lib/saves'
+import { exactUrl, knownSecrets, scrub, scrubText, version as secretsVersion } from '../lib/redact'
+import { entries as vaultEntries } from '../lib/vault'
 import TabPicker from './TabPicker.vue'
 import ModelPicker from './ModelPicker.vue'
 import PermissionPicker from './PermissionPicker.vue'
@@ -157,10 +159,16 @@ defineExpose({
 })
 
 const status = computed(() => chat.value!.status)
-const messages = computed(() => chat.value!.messages)
+// What is shown, copied, edited and branched is scrubbed of vault secrets: one pasted into the chat by
+// mistake, or repeated by the model from a page, is never on screen. Tool results already are at the
+// source and saved chats are on write; this covers the live view too.
+const messages = computed(() => { void secretsVersion.value; return scrub(chat.value!.messages, knownSecrets()) })
 const error = computed(() => chat.value!.error)
 
-function send(text = input.value) {
+function send(raw = input.value) {
+  // A secret pasted into the prompt never enters the conversation, so neither the model nor the chat
+  // state ever holds it.
+  const text = scrubText(raw, knownSecrets())
   if (!text.trim() || !ready.value) return
   sending = [...attached.value]
   const tabs = sending.map(({ id, title, url, favIconUrl }) => ({ id, title, url, favIconUrl }))
@@ -186,7 +194,8 @@ const TOOL_LABELS: Record<string, [string, string]> = {
   call_page_tool: ['Ran page action', 'i-lucide-zap'],
   mcp_tools: ['Checked MCP tools', 'i-lucide-plug'],
   call_mcp_tool: ['Called MCP tool', 'i-lucide-plug-zap'],
-  act_in_tab: ['Acted on page', 'i-lucide-mouse-pointer-click']
+  act_in_tab: ['Acted on page', 'i-lucide-mouse-pointer-click'],
+  vault_keys: ['Checked vault names', 'i-lucide-key-round']
 }
 
 type ToolPart = Parameters<typeof getToolName>[0]
@@ -235,14 +244,15 @@ function pendingAction(part: ToolPart) {
     tab: tabId !== undefined ? tabTitles.value[tabId] : 'unknown tab',
     url: input.url ?? '',
     frame: input.frame && input.frame !== 'top' ? `iframe ${input.frame}` : '',
-    key: pageToolKey(input.url ?? '', input.name ?? ''),
-    site: (() => { try { return new URL(input.url ?? '').host } catch { return 'this site' } })(),
+    // Granted for the exact site; the card shows only what the model was given.
+    key: pageToolKey(exactUrl(input.url ?? ''), input.name ?? ''),
+    site: (() => { try { return new URL(exactUrl(input.url ?? '')).host } catch { return 'this site' } })(),
     args: JSON.stringify(input.input ?? {}, null, 2)
   }
 }
 // Clicking, typing and key presses wait for Run. The card names the element as the page describes it
 // (looked up once per request), not as the model does.
-const targets = ref<Record<string, { name: string, tag: string, type?: string, blocked?: string } | null | 'loading'>>({})
+const targets = ref<Record<string, { name: string, tag: string, type?: string, blocked?: string, password?: boolean, plain?: boolean } | null | 'loading'>>({})
 function pendingInput(part: ToolPart) {
   if (getToolName(part) !== 'act_in_tab' || part.state !== 'approval-requested') return null
   const input = (part.input ?? {}) as Partial<InputAction>
@@ -271,13 +281,32 @@ function pendingInput(part: ToolPart) {
   const target = targets.value[id]
   const element = target === 'loading' ? 'element…' : target ? `${target.name || target.tag}` : `element ${input.ref} (no longer on the page)`
   const verb = input.action === 'type' ? 'Type into' : input.action === 'press' ? `Press ${input.key === ' ' ? 'Space' : input.key} in` : 'Click'
-  const blocked = target && target !== 'loading' && input.action === 'type' && target.blocked ? `This is ${target.blocked}; typing into it is never allowed.` : null
+  // The same rule as Auto and as the action itself (input.ts): Run is disabled for what would be refused.
+  const placeholders = input.action === 'type' ? parsePlaceholders(input.text ?? '') : null
+  const vault = placeholders && typeof placeholders !== 'string' ? [...(placeholders.secret ? [placeholders.secret] : []), ...placeholders.env] : []
+  // Each placeholder must name an entry of the right kind, now; checked again when it runs. Names
+  // and kinds only: no value is read for the card.
+  const entryProblem = placeholders && typeof placeholders !== 'string' ? (() => {
+    for (const name of vault) {
+      const matches = vaultEntries.value.filter(x => x.name === name)
+      if (matches.length > 1) return `There are two vault entries named ${name}. Rename or remove one in Settings → Vault.`
+      const e = matches[0]
+      if (!e) return `There is no vault entry named ${name}. Add it in Settings → Vault, or decline.`
+      if (name === placeholders.secret && e.kind !== 'secret') return `${name} is an Env entry: it is typed as {{env:${name}}}.`
+      if (name !== placeholders.secret && e.kind !== 'env') return `${name} is a Secret: it must be typed alone as {{vault:${name}}}.`
+    }
+    return null
+  })() : null
+  const blocked = (target && target !== 'loading' && input.action === 'type' ? typingRefusal(target, input.text ?? '') : null) ?? entryProblem
   return {
     id, verb, element, blocked, why: part.approval.requestReason,
     kind: target && target !== 'loading' ? [target.tag, target.type].filter(Boolean).join(' ') : '',
     tab: tabId !== undefined ? tabTitles.value[tabId] : 'unknown tab',
     url: input.url ?? '',
+    // The placeholder as the model wrote it: the card never shows a vault value.
     text: input.action === 'type' ? input.text ?? '' : null,
+    vault,
+    password: target && target !== 'loading' ? !!target.password : false,
     submit: input.action === 'type' && input.submit,
     invalid: validateAction(input)
   }
@@ -305,7 +334,7 @@ async function alwaysAllow(id: string, key: string) {
 const copiedId = ref<string | null>(null)
 let copiedTimer: ReturnType<typeof setTimeout> | undefined
 async function copy(m: UIMessage) {
-  await navigator.clipboard.writeText(textOf(m))
+  await navigator.clipboard.writeText(scrubText(textOf(m), knownSecrets()))
   copiedId.value = m.id
   clearTimeout(copiedTimer)
   copiedTimer = setTimeout(() => { copiedId.value = null }, 2000)
@@ -318,10 +347,10 @@ const editText = ref('')
 const busy = computed(() => status.value === 'submitted' || status.value === 'streaming')
 function startEdit(m: UIMessage) {
   editingId.value = m.id
-  editText.value = textOf(m)
+  editText.value = scrubText(textOf(m), knownSecrets())
 }
 async function saveEdit(m: UIMessage) {
-  const text = editText.value.trim()
+  const text = scrubText(editText.value, knownSecrets()).trim()
   if (!text || !ready.value) return
   editingId.value = null
   sending = attachedOf(m)
@@ -334,8 +363,8 @@ async function saveEdit(m: UIMessage) {
 // your messages, everything before it, with that message ready in the prompt to change and send.
 function branch(m: UIMessage) {
   const at = messages.value.findIndex(x => x.id === m.id)
-  const plain = JSON.parse(JSON.stringify(messages.value)) as UIMessage[]
-  if (m.role === 'user') emit('branch', plain.slice(0, at), textOf(m))
+  const plain = scrub(JSON.parse(JSON.stringify(messages.value)) as UIMessage[], knownSecrets())
+  if (m.role === 'user') emit('branch', plain.slice(0, at), scrubText(textOf(m), knownSecrets()))
   else emit('branch', plain.slice(0, at + 1), '')
 }
 
@@ -486,8 +515,11 @@ const retry = (m: UIMessage) => chat.value!.regenerate({ messageId: m.id })
                 <p class="text-xs text-muted break-all">{{ pendingInput(part)!.url }}</p>
                 <p v-if="pendingInput(part)!.why" class="text-xs text-warning" data-paused-reason>{{ pendingInput(part)!.why }}</p>
                 <template v-if="pendingInput(part)!.text !== null">
-                  <p class="text-xs text-muted">Exact text{{ pendingInput(part)!.submit ? ', then Enter to send' : '' }}:</p>
+                  <p class="text-xs text-muted" data-input-label>{{ pendingInput(part)!.vault.length ? 'Placeholder' : 'Exact text' }}{{ pendingInput(part)!.submit ? ', then Enter to send' : '' }}:</p>
                   <pre class="text-xs bg-elevated rounded p-2 overflow-x-auto max-h-48 whitespace-pre-wrap" data-input-text>{{ pendingInput(part)!.text }}</pre>
+                  <p v-if="pendingInput(part)!.vault.length" class="text-xs text-muted" data-input-vault>
+                    Fills in {{ pendingInput(part)!.vault.join(', ') }} from your vault when it runs. This site can read what is typed into it.
+                  </p>
                 </template>
                 <p class="text-xs text-muted">It only runs if the tab is still on this page. Only confirm actions you asked for: a page can try to tell the model what to do.</p>
                 <p v-if="pendingInput(part)!.blocked || pendingInput(part)!.invalid" class="text-xs text-error">{{ pendingInput(part)!.blocked || pendingInput(part)!.invalid }}</p>

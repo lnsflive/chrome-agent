@@ -19,22 +19,22 @@ todos:
     status: completed
   - id: vault-store
     content: "Implement profile-wide named Env and Secret entries with session or remembered persistence in src/lib/vault.ts."
-    status: pending
+    status: completed
   - id: vault-settings-ui
     content: "Build the Vault list and editor with write-only secrets, replacement, removal and Copy placeholder."
-    status: pending
+    status: completed
   - id: vault-tool
     content: "Expose names and kinds through vault_keys and teach the model the placeholder grammar and use limits."
-    status: pending
+    status: completed
   - id: vault-substitution
     content: "Resolve act_in_tab typing tokens at execution time and align approval, card and page checks in all modes."
-    status: pending
+    status: completed
   - id: vault-redaction
     content: "Prevent disclosure through cards, tool results, subsequent page reads, screenshots, provider traffic, logs, history and exports."
-    status: pending
+    status: completed
   - id: vault-e2e
     content: "Verify cross-site reuse, ordinary approvals, sensitive-field limits, persistence and redaction with synthetic values."
-    status: pending
+    status: completed
   - id: lock-crypto
     content: "Implement versioned Web Crypto records, passphrase verification and session unlock in src/lib/lock.ts."
     status: pending
@@ -66,16 +66,16 @@ the bottom of the chat sidebar. Users can recover from save failures and choose 
 
 ## Current state
 
-2026-12-23 on `main`, committed locally, not pushed. Storage and Settings are done. Settings opens
-from the sidebar footer onto an index (Providers, MCP servers, Permissions, Instructions) with
-section screens and editors; Vault and Passphrase rows arrive with their screens. Verification:
-`pnpm build`, `pnpm test` 34 pass, `pnpm e2e` 78 + 39 + 50 pass (`tests/e2e-settings.mjs` is the
-Settings suite). A save returns focus to the saved record's row. Next todo: `vault-store`.
+2026-12-29 on `main`, committed locally, not pushed. Storage, Settings and the portable vault are
+done: Env and Secret entries, the Vault screens, `vault_keys`, placeholder filling, and redaction
+of tool results, provider traffic, the live chat, history and exports, with screenshots withheld
+from documents a Secret was typed into. Verification: `pnpm build`, `pnpm test` 63 pass, `pnpm e2e`
+78 + 39 + 50 + 73 pass (`tests/e2e-vault.mjs` is the vault suite). Next todo: `lock-crypto`.
 
 Read the [product baseline](reference/product.plan.md), [storage design and results](storage-and-vault/storage.plan.md),
 [Settings design and wireframes](storage-and-vault/settings.plan.md) and
 [deferred suggestions](reference/suggestions.plan.md). Work in YAML order. Implement and
-verify each slice together. Show Vault and Passphrase rows when their screens work. Do not
+verify each slice together. Show the Passphrase row when its screen works. Do not
 ship dead links or enable secret filling without redaction.
 
 ## Storage and recovery
@@ -99,7 +99,7 @@ The screen stack is `src/components/SettingsPanel.vue`; each section or editor i
 `src/components/settings/` that exposes `dirty` (and `saving` for editors) so Back can ask before
 discarding and a save is not mistaken for a removal in another panel. Mode labels and saving live
 in `src/lib/modes.ts`, shared with the composer picker. Browser suites and the screenshot script
-reach Settings through `tests/settings-nav.mjs`. Vault and Passphrase add a row to the index, a
+reach Settings through `tests/settings-nav.mjs`. Passphrase adds a row to the index, a
 section component and a case in `tests/e2e-settings.mjs`.
 
 ## Portable vault
@@ -129,7 +129,11 @@ section component and a case in `tests/e2e-settings.mjs`.
   approval and immediately before filling, and abort on navigation, replacement or type change.
   Resolve through trusted extension code only for the checked action. Pass only the required
   value into the isolated script and apply it there. Never inject the vault or the unlock key.
-  Invalidate stale approvals after entry changes and require a fresh action.
+  Invalidate stale approvals after entry changes and require a fresh action. The approval time
+  is the first time the action was let through: the SDK's recheck after Run keeps it.
+- Value and metadata are written in one `set` call, so two windows saving the same entry leave one
+  save whole. Addresses that held a secret reach the model as a page reference that trusted code
+  maps back to the exact address; the model never sees the original.
 
 ## Approval and disclosure
 

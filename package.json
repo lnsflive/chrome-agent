@@ -10,7 +10,7 @@
     "build": "vite build && vue-tsc --noEmit",
     "icons": "node scripts/generate-icons.mjs",
     "test": "node --test tests/*.test.ts",
-    "e2e": "node tests/e2e.mjs && node tests/e2e-storage.mjs && node tests/e2e-settings.mjs",
+    "e2e": "node tests/e2e.mjs && node tests/e2e-storage.mjs && node tests/e2e-settings.mjs && node tests/e2e-vault.mjs",
     "deploy": "node scripts/deploy.mjs"
   },
   "dependencies": {

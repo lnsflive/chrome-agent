@@ -30,6 +30,25 @@ function plan(body) {
   const lastAttached = attached.filter(a => a.id !== activeId).at(-1)
   const tabId = /attached|invoice|that/i.test(question) && lastAttached ? lastAttached.id : activeId
 
+  // The vault: "What is in my vault?" lists names and kinds; the answer quotes what the tool returned.
+  if (/in my vault/i.test(question)) {
+    if (!called.includes('vault_keys')) return { tool: 'vault_keys', args: {} }
+    const listed = parse(results.at(0))?.entries ?? []
+    return { answer: ['Your vault:', '', ...listed.map(e => `- ${e.name} (${e.kind}): \`${e.placeholder}\``)].join('\n') }
+  }
+  // Readback: "Show me what the page says now" reads the tab and quotes its text and fields.
+  if (/what the page says now/i.test(question)) {
+    if (!called.includes('read_tab')) return { tool: 'read_tab', args: { tabId: activeId } }
+    const page = parse(results.at(0))
+    return { answer: `Page: ${page?.title} ${page?.url} ${page?.text} ${JSON.stringify(page?.elements ?? [])}` }
+  }
+  // "Say the phrase": streams whatever the test set with replies.say(), slowly enough to watch.
+  if (/^say the phrase$/i.test(question)) return { answer: phrase, slow: true }
+  if (/^screenshot this page$/i.test(question)) {
+    if (!called.includes('screenshot_tab')) return { tool: 'screenshot_tab', args: { tabId: activeId } }
+    return { answer: `Screenshot: ${text(results.at(0)?.content).slice(0, 300)}` }
+  }
+
   // Acting on a page: read it, then click, type or press a key on the element the question names.
   //   "Type <text> into <field>" (optionally "and send"), "Click <button>", "Press <key> in <field>".
   const typeAsk = question.match(/^type "([^"]*)" into (?:the )?(.+?)( and send)?$/i)
@@ -111,13 +130,13 @@ function answer(question, results) {
   return [`From **${page.title}**:`, '', facts, shot ? '\nThe screenshot shows the same content as the page text.' : ''].join('\n').trim()
 }
 
-function sse(res, chunks) {
+function sse(res, chunks, delay = 25) {
   res.writeHead(200, { 'content-type': 'text/event-stream', 'access-control-allow-origin': '*' })
   let i = 0
   const tick = () => {
     // A held reply sends its first chunk, then waits until the test releases it (see hold()).
     if (i === 1 && held) { held.waiting.push(tick); return }
-    if (i < chunks.length) { res.write(`data: ${JSON.stringify(chunks[i++])}\n\n`); setTimeout(tick, 25) }
+    if (i < chunks.length) { res.write(`data: ${JSON.stringify(chunks[i++])}\n\n`); setTimeout(tick, delay) }
     else { res.write('data: [DONE]\n\n'); res.end() }
   }
   tick()
@@ -125,13 +144,38 @@ function sse(res, chunks) {
 
 // Tests hold replies open to check what happens before a reply finishes.
 let held = null
+let phrase = ''
 export const replies = {
+  say(text) { phrase = text },
   hold() { held = { waiting: [] } },
   waiting: () => held?.waiting.length ?? 0,
   release() { const w = held?.waiting ?? []; held = null; for (const f of w) f() }
 }
 
 const chunk = (model, delta, finish = null) => ({ id: 'mock', object: 'chat.completion.chunk', created: 0, model, choices: [{ index: 0, delta, finish_reason: finish }] })
+
+// Every chat request body the provider received, raw, so tests can check what left the extension.
+// Kept in memory only; tests must not print it.
+const recorded = []
+export const requests = {
+  all: () => [...recorded],
+  clear: () => { recorded.length = 0 },
+  // Whether any request so far contains the text; never returns or logs the matching request.
+  // Whether any request matches the pattern (for content that is not a secret, like image data).
+  some: re => recorded.some(r => re.test(r)),
+  // The structured results of one tool as the provider received them, parsed, newest last. Only for
+  // tools whose output holds no secret.
+  toolResults(name) {
+    const out = []
+    for (const r of recorded) {
+      const msgs = JSON.parse(r).messages
+      const ids = new Set(msgs.flatMap(m => m.tool_calls ?? []).filter(c => c.function.name === name).map(c => c.id))
+      for (const m of msgs) if (m.role === 'tool' && ids.has(m.tool_call_id)) out.push(m.content)
+    }
+    return out
+  },
+  contain: marker => recorded.some(r => r.includes(marker) || r.includes(JSON.stringify(marker).slice(1, -1)) || r.includes(encodeURIComponent(marker)))
+}
 
 export function startMockProvider(port = 0) {
   const server = createServer((req, res) => {
@@ -142,6 +186,7 @@ export function startMockProvider(port = 0) {
       let raw = ''
       req.on('data', d => { raw += d })
       req.on('end', () => {
+        recorded.push(raw)
         const body = JSON.parse(raw)
         const step = plan(body)
         if (step.tool) {
@@ -151,7 +196,7 @@ export function startMockProvider(port = 0) {
           ])
         }
         const words = step.answer.split(/(?<=\s)/)
-        sse(res, [chunk(body.model, { role: 'assistant', content: '' }), ...words.map(w => chunk(body.model, { content: w })), chunk(body.model, {}, 'stop')])
+        sse(res, [chunk(body.model, { role: 'assistant', content: '' }), ...words.map(w => chunk(body.model, { content: w })), chunk(body.model, {}, 'stop')], step.slow ? 80 : 25)
       })
       return
     }

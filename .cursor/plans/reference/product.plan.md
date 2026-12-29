@@ -16,6 +16,8 @@ the user's tabs through tools. Stack: Vue 3, Nuxt UI 4, AI SDK 7 (`ToolLoopAgent
 - [Permission modes](#permission-modes)
 - [Page actions and MCP servers](#page-actions-and-mcp-servers)
 - [Chats and sessions](#chats-and-sessions)
+- [Settings](#settings)
+- [Vault](#vault)
 - [Storage](#storage)
 - [Verification and deploy](#verification-and-deploy)
 
@@ -33,7 +35,8 @@ the user's tabs through tools. Stack: Vue 3, Nuxt UI 4, AI SDK 7 (`ToolLoopAgent
   refused if the tab has navigated.
 - Typing uses the native value setter plus `input`/`change` events (React-style fields), and
   `execCommand('insertText')` for contenteditable composers.
-- Password, payment and one-time-code fields are refused in every mode.
+- Payment and one-time-code fields are refused in every mode. Password fields take only a vault
+  Secret (see [Vault](#vault)).
 - Input is DOM events, not trusted input. Out of reach: pages that require `isTrusted`, canvas,
   drag and drop, file upload, cross-origin iframes. `chrome.debugger` is the fallback and was left
   out for its banner.
@@ -73,7 +76,7 @@ The picker next to the model (`src/components/PermissionPicker.vue`) is stored a
 ## Settings
 
 - Opens from the sidebar footer onto an index: Providers, MCP servers, Permissions (shows the
-  mode) and Instructions. First run without a provider opens Providers with Add.
+  mode), Vault (shows the entry count) and Instructions. First run without a provider opens Providers with Add.
 - Back goes editor → section → index → chat; Escape closes a menu or dialog first, then goes
   Back. Focus returns to the row that opened the screen, or to the sidebar toggle.
 - Editors keep a local draft: Cancel discards, Back on a changed form asks Keep editing or
@@ -87,6 +90,32 @@ The picker next to the model (`src/components/PermissionPicker.vue`) is stored a
   Edit (resend, erasing what follows). Responses: Copy, Retry, Branch.
 - The scroll-to-end button sits above the prompt box. The prompt refits on open
   (`ResizeObserver`).
+
+## Vault
+
+A personal .env for every site, in all three permission modes, with no site list and no extra
+approval (`src/lib/vault.ts`, `src/lib/redact.ts`, Settings → Vault).
+
+- Entries are named `[A-Za-z_][A-Za-z0-9_]*`, kind Env (visible, reusable, listed with its value)
+  or Secret (write-only: the editor shows a mask and Replace). Session only by default; Remember
+  keeps one in local storage, unencrypted until a passphrase exists. `vault:<id>` metadata and
+  `vaultval:<id>` value are written in one storage call, in one area; a copy in the other area is
+  removed after a move, and the newer copy wins if a failed cleanup leaves one.
+- `vault_keys` returns names, kinds and placeholders only. In `act_in_tab` text, `{{vault:NAME}}`
+  is a Secret and must be the whole text; `{{env:NAME}}` can sit inside text; both expand once,
+  in trusted extension code, at execution. Missing, duplicate and wrong-kind entries are refused
+  on the card (Run disabled, with the reason) and again before the fill. An entry changed after
+  the action was approved is refused. A Secret goes into a password field or a plain
+  input/textarea only.
+- Redaction: every tool result and error, outgoing provider messages and instructions, the live
+  conversation (sent, edited, branched and streaming messages), saved chats, titles, drafts and
+  both exports. Plain, JSON-escaped and URL-encoded forms are masked as `[secret removed]`.
+  Replaced and removed secrets stay masked for the session. An address that held a secret becomes
+  `https://redacted.invalid/page/<uuid>`, mapped back to the exact address by trusted code, so
+  navigation checks still compare the real page.
+- Fields holding a typed Secret are listed without a value. A document a Secret was typed into is
+  recorded by document id before the fill and never captured; nothing is typed if that cannot be
+  recorded. The chat's Markdown keeps the mask and placeholders literal.
 
 ## Storage
 
@@ -105,8 +134,9 @@ The picker next to the model (`src/components/PermissionPicker.vue`) is stored a
 ## Verification and deploy
 
 - `pnpm test` (unit, including storage over an in-memory `chrome.storage`), `pnpm e2e`
-  (Playwright, mock provider, sample pages) and `node tests/e2e-storage.mjs` (save failures and
-  two panels in the real UI).
+  (Playwright, mock provider, sample pages; it chains `tests/e2e-storage.mjs` for save failures and
+  two panels, `tests/e2e-settings.mjs` for Settings and `tests/e2e-vault.mjs` for the vault with
+  a synthetic marker on two origins).
 - `node scripts/capture-readme.mjs` after `pnpm build` regenerates README screenshots.
 - Deploy: see the README's Deploy section. The repository is public: no internal hosts, LAN
   addresses or local paths in it.
