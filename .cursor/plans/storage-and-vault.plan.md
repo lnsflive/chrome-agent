@@ -71,7 +71,7 @@ done, and passphrase protection works for remembered provider keys, MCP tokens a
 Settings → Passphrase sets, unlocks, locks, changes and removes it across panels and restarts.
 `src/lib/lock.ts` is the format, `src/lib/protect.ts` the one-step conversion,
 `src/lib/unlock.ts` the shared state and sealed read and write path. Verification: `pnpm build`,
-`pnpm test` 94 pass, `pnpm e2e` 78 + 39 + 50 + 78 + 28 pass (`tests/e2e-lock.mjs` is the
+`pnpm test` 98 pass, `pnpm e2e` 78 + 39 + 50 + 79 + 40 pass (`tests/e2e-lock.mjs` is the
 passphrase suite). `lock-migration`, `lock-ui` and `lock-e2e` stay open for chat encryption
 (`lock-chats-option`) and the lock screenshots at 320 and 480 px in both themes. Next todo:
 `lock-chats-option`.
@@ -230,7 +230,9 @@ while locked, and run under the conversion's lock with credential removals, so a
 write never interleave ([F-001](storage-and-vault/findings/F-001-protected-write-lock.plan.md)).
 A record of another key version, or sealed with protection off, reads as damaged, not locked. A locked credential is kept apart from a missing one (`lockedKeys`); `usableKey` throws
 before any request, and an edit cannot save a provider or server without its locked key. Locking
-keeps the session's secret values for redaction in session storage.
+keeps the session's secret values for redaction in session storage, one key per value
+(`vaultretired:<digest>`, capped at 500, oldest first), and clears credentials from open editors
+in every panel. Locked chats and editors offer Unlock in place; nothing interrupted is resent.
 
 Implementation references are the [Chrome storage API](https://developer.chrome.com/docs/extensions/reference/api/storage),
 [Chrome scripting API](https://developer.chrome.com/docs/extensions/reference/api/scripting)

@@ -62,6 +62,14 @@ export function exclusive<T>(fn: () => Promise<T>): Promise<T> {
   return run
 }
 
+// The few writes that also need the cross-window protection lock (remembered credentials and vault
+// secrets, see unlock.ts) take it first and only then join this panel's queue. Waiting for the lock
+// happens outside the queue, so a draft or chat save queued meanwhile never waits behind it; once
+// in the queue, the write holds the lock for its own short turn only.
+export function exclusiveWith<T>(lock: (inner: () => Promise<T>) => Promise<T>, fn: () => Promise<T>): Promise<T> {
+  return lock(() => exclusive(fn))
+}
+
 // Unsaved work, kept in memory while its save is failing, so switching chats or opening Settings
 // does not lose it. Closing the panel does.
 export const unsavedChats = new Map<string, UIMessage[]>()

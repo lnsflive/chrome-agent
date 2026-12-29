@@ -244,6 +244,7 @@ try {
   await panel.getByRole('button', { name: 'Save', exact: true }).click()
   const refusedMove = await until('move error', async () => /still remembered/.test(await panel.locator('[data-editor-error]').innerText()), 5000).then(() => true, () => false)
   await shot(panel, '14-vault-move-refused')
+  check('move refused: the banner offers no Retry, since only the editor\'s Save can retry it', (await panel.locator('[data-save-failures]').count()) === 0 || !(await panel.locator('[data-save-failures]').getByRole('button', { name: 'Retry' }).count()))
   await panel.getByRole('button', { name: 'Cancel' }).click()
   await panel.locator('[data-settings-screen="vault"]').waitFor()
   p = await placement('LOGIN_PASSWORD')

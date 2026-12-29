@@ -1,6 +1,6 @@
 import { ref, toRaw } from 'vue'
 import { forgetMcpConnections, type McpServer } from './mcp.ts'
-import { exclusive } from './saves.ts'
+import { exclusive, exclusiveWith } from './saves.ts'
 import { area, getAll, keysWith, migrate, session } from './store.ts'
 import { Locked, openFromLocal, protectedWrite, refreshLock, sealForLocal } from './unlock.ts'
 
@@ -127,24 +127,25 @@ async function writeSettings() {
 // A remembered one is sealed while a passphrase is set, and refused while locked (unlock.ts).
 async function writeKey(id: string, remember: boolean, key: string) {
   const [into, other] = remember ? [area(), session()] : [session(), area()]
-  // Local changes under the conversion lock, so a conversion never writes back a key removed here.
-  await protectedWrite(async () => {
-    if (key) await into.set({ [`cred:${id}`]: remember ? await sealForLocal(`cred:${id}`, key, 'This key') : key })
-    await other.remove(`cred:${id}`)
-    if (!key) await into.remove(`cred:${id}`)
-  })
+  // Called only inside an operation that holds the protection lock (lockedOp), so a conversion
+  // never writes back a key removed here or sees a half-written one.
+  if (key) await into.set({ [`cred:${id}`]: remember ? await sealForLocal(`cred:${id}`, key, 'This key') : key })
+  await other.remove(`cred:${id}`)
+  if (!key) await into.remove(`cred:${id}`)
 }
 async function dropKey(id: string) {
-  await protectedWrite(() => area().remove(`cred:${id}`))
+  await area().remove(`cred:${id}`)
   await session().remove(`cred:${id}`)
 }
+// Credential changes: the protection lock first, then this panel's queue (saves.ts).
+const lockedOp = <T>(fn: () => Promise<T>) => exclusiveWith<T>(protectedWrite, fn)
 
 // Save a provider or MCP server with its key or token, under a fresh id: key first, then the item
 // that points at it. If either write fails, storage still pairs the old endpoint with its old key
 // (the new key is removed again). Only after both succeed are the old item's key and cache removed.
 // A cleanup that fails afterwards leaves an orphan key nothing points at, never a wrong pairing.
 async function saveWithKey<T extends { id: string, remember: boolean }>(item: T, key: string, apply: (next: T, oldId: string) => void) {
-  return exclusive(async () => {
+  return lockedOp(async () => {
     const oldId = item.id
     // An edit made while its stored key is locked would save it without the key.
     if (oldId && !key && lockedKeys.value.has(oldId)) throw new Locked('Its key')
@@ -190,7 +191,7 @@ export function saveMcpServer(server: McpServer, token: string) {
 // Removal writes the settings first, so a failure leaves the item and its key in place; the key and
 // model cache are then cleaned up best-effort.
 export function removeProvider(id: string) {
-  return exclusive(async () => {
+  return lockedOp(async () => {
     settings.value.providers = settings.value.providers.filter(p => p.id !== id)
     if (settings.value.providerId === id) {
       settings.value.providerId = settings.value.providers[0]?.id ?? null
@@ -205,7 +206,7 @@ export function removeProvider(id: string) {
 }
 
 export function removeMcpServer(id: string) {
-  return exclusive(async () => {
+  return lockedOp(async () => {
     settings.value.mcpServers = settings.value.mcpServers.filter(s => s.id !== id)
     await writeSettings()
     const { [id]: _, ...rest } = keys.value

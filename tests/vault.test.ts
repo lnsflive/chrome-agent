@@ -425,3 +425,52 @@ test('an address that held a secret becomes a reference that maps back exactly',
   assert.equal(redact.exactUrl('https://redacted.invalid/page/unknown'), 'https://redacted.invalid/page/unknown', 'an unknown reference matches no page')
   assert.equal(redact.scrubText(url, [SECRET]), ref, 'the same address gets the same reference')
 })
+
+// --- Redaction retention ---------------------------------------------------------------------------
+
+test('retention at capacity: a new value is always kept, past 50 and past the cap; the oldest go first', async () => {
+  const p = await panel()
+  const many = Array.from({ length: p.vault.MAX_RETIRED }, (_, i) => `synthetic-old-${i}`)
+  await p.vault.retainForRedaction(many)
+  await p.vault.retainForRedaction(['synthetic-after-full'])
+  const kept = await p.vault.secretValues()
+  assert.ok(kept.includes('synthetic-after-full'), 'a value retired when the list is full is kept')
+  assert.equal(kept.length, p.vault.MAX_RETIRED, 'bounded')
+  assert.ok(!kept.includes('synthetic-old-0') && kept.includes('synthetic-old-1'), 'only the oldest was dropped')
+  // The 51st value specifically (the old bug compared lengths at 50).
+  const q = await panel()
+  fake.stores.session = {}
+  await q.vault.retainForRedaction(Array.from({ length: 50 }, (_, i) => `synthetic-fifty-${i}`))
+  await q.vault.retainForRedaction(['synthetic-fifty-first'])
+  assert.ok((await q.vault.secretValues()).includes('synthetic-fifty-first'))
+})
+
+test('retention: two panels replacing secrets at once both keep their old values', async () => {
+  const a = await panel(), b = await panel()
+  const x = await a.vault.saveEntry({ name: 'X', kind: 'secret', remember: false, value: 'synthetic-x-old' })
+  const y = await a.vault.saveEntry({ name: 'Y', kind: 'secret', remember: false, value: 'synthetic-y-old' })
+  await b.vault.loadVault()
+  const gate = fake.hold('session', 'set', /^vaultretired:/)
+  const first = a.vault.saveEntry({ id: x.id, name: 'X', kind: 'secret', remember: false, value: 'synthetic-x-new' })
+  await gate.reached
+  await b.vault.saveEntry({ id: y.id, name: 'Y', kind: 'secret', remember: false, value: 'synthetic-y-new' })
+  gate.open()
+  await first
+  const all = await b.vault.secretValues()
+  for (const v of ['synthetic-x-old', 'synthetic-y-old', 'synthetic-x-new', 'synthetic-y-new']) assert.ok(all.includes(v), v)
+})
+
+test('retention: locking keeps remembered values masked in every panel, and replacing after unlock keeps both', async () => {
+  const a = await panel(), b = await panel()
+  const to = await a.lock.createConfig('synthetic pass', 0, 1000)
+  await a.protect.convert(null, to)
+  const s = await a.vault.saveEntry({ name: 'PW', kind: 'secret', remember: true, value: 'synthetic-remembered' })
+  await a.unlock.lockNow()
+  assert.ok((await b.redact.currentSecrets()).includes('synthetic-remembered'), 'another panel still masks it while locked')
+  assert.ok(!b.redact.scrubText('page: synthetic-remembered', await b.redact.currentSecrets()).includes('synthetic-remembered'))
+  await b.unlock.unlock('synthetic pass')
+  await b.vault.saveEntry({ id: s.id, name: 'PW', kind: 'secret', remember: true, value: 'synthetic-replaced' })
+  const all = await a.redact.currentSecrets()
+  assert.ok(all.includes('synthetic-remembered') && all.includes('synthetic-replaced'))
+  assert.ok(!JSON.stringify(fake.stores.local).includes('synthetic-remembered'), 'retained values never reach local storage')
+})

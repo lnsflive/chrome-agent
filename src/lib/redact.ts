@@ -31,7 +31,7 @@ export const knownSecrets = () => cached
 export const version = ref(0)
 if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
   chrome.storage.onChanged.addListener(changes => {
-    if (Object.keys(changes).some(k => /^vault(val|retired)?/.test(k))) currentSecrets().catch(() => {})
+    if (Object.keys(changes).some(k => /^vault(val|retired)?:/.test(k))) currentSecrets().catch(() => {})
   })
   currentSecrets().catch(() => {})
 }

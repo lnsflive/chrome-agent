@@ -18,7 +18,7 @@
 // (vault:<id>) read as the oldest revision.
 import { ref } from 'vue'
 import { allKeys, area, getAll, session } from './store.ts'
-import { exclusive } from './saves.ts'
+import { exclusive, exclusiveWith } from './saves.ts'
 import { Locked, openFromLocal, protectedWrite, sealForLocal } from './unlock.ts'
 
 export type VaultKind = 'env' | 'secret'
@@ -36,8 +36,11 @@ export const entries = ref<VaultEntry[]>([])
 // Secret values replaced or removed this browser session, still scrubbed from what the agent reads
 // (a page can keep showing an old value). Session storage only, gone when Chrome closes, so every
 // panel covers them, and capped.
-const RETIRED = 'vaultretired'
-const MAX_RETIRED = 50
+// One session key per retired value (vaultretired:<digest>), so two panels retiring at once never
+// overwrite each other's. Capped generously; past the cap the oldest go first. Values are short and
+// this is session storage only, so the cap is about bounding growth, not space.
+const RETIRED = 'vaultretired:'
+export const MAX_RETIRED = 500
 const metaKey = (id: string, rev: string) => rev ? `vault:${id}:${rev}` : `vault:${id}`
 const valueKey = (id: string, rev: string) => rev ? `vaultval:${id}:${rev}` : `vaultval:${id}`
 const newer = (x: Pick<VaultEntry, 'updatedAt' | 'rev'>, y: Pick<VaultEntry, 'updatedAt' | 'rev'>) => x.updatedAt > y.updatedAt || (x.updatedAt === y.updatedAt && x.rev > y.rev)
@@ -138,54 +141,55 @@ export function validate(e: { id?: string, name: string, kind: VaultKind, value?
 }
 
 // Add or change an entry. `value` undefined keeps the stored value (a secret's metadata edit).
-// The new record (value and metadata in one set call, which Chrome applies whole) goes into the
-// target area, then older records are removed. Moving to session only must also remove every older
-// remembered record; if one cannot be removed, the new record is withdrawn and the save fails, so
-// it never looks done while a remembered copy could return after a restart.
-export function saveEntry(input: { id?: string, name: string, kind: VaultKind, remember: boolean, value?: string }) {
+// Two steps, both in this panel's queue: the write (value and metadata in one set call), under the
+// protection lock when it writes a remembered record, taken before the queue (saves.ts); then the
+// cleanup of older records without it (records are immutable and re-read, so cleanup is safe
+// without a lock), so a stalled cleanup never holds the lock other windows wait on.
+export async function saveEntry(input: { id?: string, name: string, kind: VaultKind, remember: boolean, value?: string }) {
+  const written = await (input.remember
+    ? exclusiveWith<VaultEntry>(protectedWrite, () => writeRecord(input))
+    : exclusive(() => writeRecord(input)))
   return exclusive(async () => {
-    const current = await readEntries()
-    const old = input.id ? current.find(e => e.id === input.id) : undefined
-    if (input.id && !old) throw new Error('This entry was removed in another window.')
-    const invalid = validate({ ...input, value: input.value ?? (old ? undefined : '') }, current)
-    if (invalid) throw new Error(invalid)
-    if (old && old.kind !== input.kind) throw new Error('An entry keeps its kind. Remove it and add a new one instead.')
-    const id = old?.id ?? crypto.randomUUID()
-    let value = input.value
-    if (value === undefined) {
-      value = await valueOf(old!)
-      if (value === undefined) throw new Error('The stored value is missing. Replace it with a new one.')
-    }
-    const updatedAt = Math.max(Date.now(), (old?.updatedAt ?? 0) + 1)
-    const rev = `${updatedAt.toString(36)}${crypto.randomUUID().slice(0, 8)}`
-    const meta: VaultEntry = { id, name: input.name, kind: input.kind, remember: input.remember, updatedAt, rev }
-    if (old?.kind === 'secret' && input.value !== undefined) await retire(old)
-    const into = where(input.remember)
-    // Under the protection lock, so a conversion never runs between reading the state and writing.
-    try {
-      const write = async () => {
-        const stored = input.remember && input.kind === 'secret' ? await sealForLocal(valueKey(id, rev), value!, input.name) : value
-        await into.set({ [valueKey(id, rev)]: stored, [metaKey(id, rev)]: meta })
-      }
-      // Remembered records are what a conversion reads, so they are written under its lock.
-      await (input.remember ? protectedWrite(write) : write())
-    } catch (e) {
-      await loadVault().catch(() => {})
-      throw e
-    }
-    // Cleanup needs no lock: records are immutable and re-read here. A conversion running meanwhile
-    // can write back only a value (never its metadata), which its sweep removes as an orphan.
-    const left = await removeOlder(id, meta)
-    // Only a complete remembered record could come back after a restart; a leftover value without
-    // metadata never becomes an entry again.
+    const { id, rev } = written
+    const left = await removeOlder(id, written)
+    // A move to session only must not look done while a complete remembered record could come back
+    // after a restart: the new record is withdrawn and the save fails. A leftover value without
+    // metadata never becomes an entry again, so it does not count.
     if (!input.remember && left.some(r => r.remember && r.updatedAt >= 0)) {
-      await into.remove([metaKey(id, rev), valueKey(id, rev)]).catch(() => {})
+      await session().remove([metaKey(id, rev), valueKey(id, rev)]).catch(() => {})
       await loadVault().catch(() => {})
       throw new Error(`${input.name} could not be removed from this device, so it is still remembered. Nothing changed. Try again.`)
     }
     await loadVault()
-    return meta
+    return written
   })
+}
+
+async function writeRecord(input: { id?: string, name: string, kind: VaultKind, remember: boolean, value?: string }) {
+  const current = await readEntries()
+  const old = input.id ? current.find(e => e.id === input.id) : undefined
+  if (input.id && !old) throw new Error('This entry was removed in another window.')
+  const invalid = validate({ ...input, value: input.value ?? (old ? undefined : '') }, current)
+  if (invalid) throw new Error(invalid)
+  if (old && old.kind !== input.kind) throw new Error('An entry keeps its kind. Remove it and add a new one instead.')
+  const id = old?.id ?? crypto.randomUUID()
+  let value = input.value
+  if (value === undefined) {
+    value = await valueOf(old!)
+    if (value === undefined) throw new Error('The stored value is missing. Replace it with a new one.')
+  }
+  const updatedAt = Math.max(Date.now(), (old?.updatedAt ?? 0) + 1)
+  const rev = `${updatedAt.toString(36)}${crypto.randomUUID().slice(0, 8)}`
+  const meta: VaultEntry = { id, name: input.name, kind: input.kind, remember: input.remember, updatedAt, rev }
+  if (old?.kind === 'secret' && input.value !== undefined) await retire(old)
+  try {
+    const stored = input.remember && input.kind === 'secret' ? await sealForLocal(valueKey(id, rev), value, input.name) : value
+    await where(input.remember).set({ [valueKey(id, rev)]: stored, [metaKey(id, rev)]: meta })
+  } catch (e) {
+    await loadVault().catch(() => {})
+    throw e
+  }
+  return meta
 }
 
 // Every record goes, remembered ones first: if one cannot be removed, the entry is not reported as
@@ -202,9 +206,16 @@ export function removeEntry(id: string) {
 
 async function retire(e: VaultEntry) {
   const v = await valueOf(e).catch(() => undefined)
-  if (!v) return
-  const list = ((await session().get(RETIRED))[RETIRED] as string[] | undefined) ?? []
-  if (!list.includes(v)) await session().set({ [RETIRED]: [...list, v].slice(-MAX_RETIRED) }).catch(() => {})
+  if (v) await retainForRedaction([v]).catch(() => {})
+}
+
+async function digest(v: string) {
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(v)))
+  return [...h.slice(0, 16)].map(b => b.toString(16).padStart(2, '0')).join('')
+}
+async function retiredValues(): Promise<string[]> {
+  const all = await getAll<{ v: string, at: number }>(RETIRED, session())
+  return [...all.values()].filter(r => r && typeof r.v === 'string').sort((a, b) => a.at - b.at).map(r => r.v)
 }
 
 // An Env value, to show in its editor. Secrets are never read back into the UI.
@@ -235,7 +246,7 @@ export async function resolveEntry(name: string): Promise<{ entry: VaultEntry, v
 // the call that is filtering (callers keep the values they filtered against).
 // Every stored secret value counts, including older records a failed cleanup left behind.
 export async function secretValues(): Promise<string[]> {
-  const out: string[] = [...(((await session().get(RETIRED))[RETIRED] as string[] | undefined) ?? [])]
+  const out: string[] = await retiredValues()
   for (const r of await readRecords()) {
     if (r.kind !== 'secret') continue
     const k = valueKey(r.id, r.rev)
@@ -249,8 +260,17 @@ export async function secretValues(): Promise<string[]> {
 }
 
 // Keep values for redaction for the rest of this browser session (session storage only).
+// Each value is its own key: written whether or not the list is full, never by rewriting a list.
+// Only past the cap are the oldest removed, after the new ones are stored.
 export async function retainForRedaction(values: string[]) {
-  const list = ((await session().get(RETIRED))[RETIRED] as string[] | undefined) ?? []
-  const next = [...list, ...values.filter(v => v && !list.includes(v))].slice(-MAX_RETIRED)
-  if (next.length !== list.length) await session().set({ [RETIRED]: next })
+  const fresh = [...new Set(values.filter(v => typeof v === 'string' && v.length))]
+  if (!fresh.length) return
+  const now = Date.now()
+  const records: Record<string, unknown> = {}
+  for (const [i, v] of fresh.entries()) records[`${RETIRED}${await digest(v)}`] = { v, at: now + i }
+  await session().set(records)
+  const all = await getAll<{ v: string, at: number }>(RETIRED, session())
+  if (all.size <= MAX_RETIRED) return
+  const oldest = [...all.entries()].sort(([, a], [, b]) => (a?.at ?? 0) - (b?.at ?? 0)).slice(0, all.size - MAX_RETIRED)
+  await session().remove(oldest.map(([k]) => `${RETIRED}${k}`)).catch(() => {})
 }

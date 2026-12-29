@@ -27,6 +27,9 @@ const description = computed(() => {
   return `Not saved: ${items}.${keep}${editor}${space}`
 })
 
+// Retry replays saves it can; one an open editor owns is retried by that editor's Save. When every
+// failure is of that kind, Retry would do nothing, so it is not shown.
+const retriable = computed(() => list.value.some(f => !f.editor))
 const retrying = ref(false)
 async function retryAll() {
   retrying.value = true
@@ -48,7 +51,7 @@ async function retryAll() {
       :title="title"
       :description="description"
       :actions="[
-        { label: retrying ? 'Retrying…' : 'Retry', loading: retrying, color: 'error', variant: 'solid', size: 'xs', onClick: retryAll },
+        ...(retriable ? [{ label: retrying ? 'Retrying…' : 'Retry', loading: retrying, color: 'error' as const, variant: 'solid' as const, size: 'xs' as const, onClick: retryAll }] : []),
         ...(thisChat ? [{ label: 'Export this chat', color: 'error' as const, variant: 'outline' as const, size: 'xs' as const, onClick: () => emit('export') }] : [])
       ]"
     />

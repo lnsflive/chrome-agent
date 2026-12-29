@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UnlockForm from '../UnlockForm.vue'
 import { lockState } from '../../lib/unlock'
 import { watch, computed, onUnmounted, ref } from 'vue'
 import { keys, removeMcpServer, saveMcpServer, settings, lockedKeys, unreadableKeys } from '../../lib/settings'
@@ -29,9 +30,20 @@ const error = ref('')
 // entered again or, when locked, until it is unlocked (the field then fills in).
 const keyLocked = computed(() => !!props.server && lockedKeys.value.has(props.server.id) && !form.value.token)
 const keyDamaged = computed(() => !!props.server && unreadableKeys.value.has(props.server.id) && !form.value.token)
-const keyBlocked = computed(() => keyLocked.value || keyDamaged.value)
+// While locked, a remembered token cannot be stored (it would need sealing) or used.
+const lockedNow = computed(() => lockState.value === 'locked' && form.value.remember)
+const keyBlocked = computed(() => keyLocked.value || keyDamaged.value || lockedNow.value)
+// Locked in this or another window while open: the token is cleared from the form and from the
+// snapshot, and hidden; other edits (name, address, options) stay.
+watch(lockState, st => {
+  if (st !== 'locked' || !form.value.remember) return
+  form.value.token = ''
+  showToken.value = false
+  snapshot.value = JSON.stringify({ ...JSON.parse(snapshot.value), token: '' })
+  error.value = 'Locked: the token was cleared from this form. Unlock to use or save it.'
+})
 watch([keyLocked, keyDamaged], ([locked, damaged]) => {
-  if (locked) error.value = 'The saved token is protected by your passphrase. Unlock in Settings → Passphrase, or enter it again.'
+  if (locked) error.value = 'The saved token is protected by your passphrase. Unlock below, or enter it again.'
   else if (damaged) error.value = 'The saved token could not be read. Enter it again.'
 }, { immediate: true })
 // Unlocked in this or another window while open: the token becomes available, unless edited.
@@ -111,9 +123,9 @@ onUnmounted(() => forget(saveId))
         <UInput v-model="form.url" placeholder="https://example.com/mcp" class="w-full" required type="url" />
       </UFormField>
       <UFormField label="Bearer token">
-        <UInput v-model="form.token" :type="showToken ? 'text' : 'password'" placeholder="Optional" class="w-full" autocomplete="off" :ui="{ trailing: 'pe-1' }">
+        <UInput v-model="form.token" :disabled="lockedNow" :type="showToken && !lockedNow ? 'text' : 'password'" placeholder="Optional" class="w-full" autocomplete="off" :ui="{ trailing: 'pe-1' }">
           <template #trailing>
-            <UButton :icon="showToken ? 'i-lucide-eye-off' : 'i-lucide-eye'" color="neutral" variant="link" size="sm" :aria-label="showToken ? 'Hide token' : 'Show token'" @click="showToken = !showToken" />
+            <UButton :icon="showToken ? 'i-lucide-eye-off' : 'i-lucide-eye'" color="neutral" variant="link" size="sm" :aria-label="showToken ? 'Hide token' : 'Show token'" :disabled="lockedNow" @click="showToken = !showToken" />
           </template>
         </UInput>
       </UFormField>
@@ -124,6 +136,7 @@ onUnmounted(() => forget(saveId))
         :description="form.allowAll ? 'Every tool on this server runs straight away, including ones that create, change or delete things. Only use this for a server you trust.' : 'Tools follow your permission mode. You can also allow individual tools from their confirmation card.'"
       />
       <p v-if="error" role="alert" class="text-sm text-error break-words" data-editor-error>{{ error }}</p>
+      <UnlockForm v-if="lockState === 'locked' && (keyLocked || lockedNow)" />
       <div v-if="server" class="pt-4 border-t border-default">
         <UButton label="Remove server" icon="i-lucide-trash-2" color="error" variant="ghost" @click="confirmRemove = true" />
       </div>

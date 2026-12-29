@@ -153,13 +153,30 @@ try {
   check('locked: the provider editor explains the key is protected', /protected by your passphrase/.test(await b.locator('[data-editor-error]').innerText()))
   requests.clear()
   check('locked: Test connection and Save are off, so no request goes out without the key', await b.getByRole('button', { name: 'Test connection' }).isDisabled() && await b.getByRole('button', { name: 'Save', exact: true }).isDisabled() && requests.all().length === 0)
+  check('locked editor: an Unlock form is right there', await b.locator('[data-unlock-inline]').isVisible())
   await shot(b, '05-provider-locked')
   await b.getByRole('button', { name: 'Cancel' }).click()
   await closeSettings(b)
   requests.clear()
   const lockedReply = await askChat(b, 'What is in my vault?')
   check('locked: a chat is refused before any request leaves, and says why', requests.all().length === 0 && /protected by your passphrase/.test(await b.locator('body').innerText()), lockedReply)
+  check('locked chat: the error offers Unlock in place', await b.locator('[data-unlock-inline]').isVisible())
   await shot(b, '06-chat-locked')
+  // A wrong passphrase there says so; the right one unlocks without sending anything.
+  await b.locator('[data-unlock-inline] input').fill('wrong-passphrase')
+  await b.locator('[data-unlock-inline]').getByRole('button', { name: 'Unlock' }).click()
+  check('locked chat: a wrong passphrase is refused inline', await until('inline error', async () => /not right/.test(await b.locator('[data-unlock-inline]').innerText()), 30000).then(() => true, () => false))
+  await b.getByPlaceholder(/Ask about/).fill('typed while locked')
+  const articles = await b.locator('article').count()
+  requests.clear()
+  await b.locator('[data-unlock-inline] input').fill(PASS)
+  await b.locator('[data-unlock-inline]').getByRole('button', { name: 'Unlock' }).click()
+  const unlockedInline = await until('error gone', async () => !(await b.locator('[data-unlock-inline]').count()), 30000).then(() => true, () => false)
+  await b.waitForTimeout(800)
+  check('locked chat: unlocking in place clears the error, sends nothing, keeps what was typed and the chat as it was', unlockedInline && requests.all().length === 0 && (await b.getByPlaceholder(/Ask about/).inputValue()) === 'typed while locked' && (await b.locator('article').count()) === articles)
+  await passphrase(b)
+  await b.getByRole('button', { name: 'Lock now' }).click()
+  await until('locked again', async () => settled(b, 'locked'))
   // A vault fill while locked cannot start from a chat: the provider key is locked too, so no request
   // is sent (above). The fill refusal itself is covered in tests/protect.test.ts.
   await b.close()
@@ -183,6 +200,38 @@ try {
   await settingsSection(c, 'providers')
   check('unlocked: the key is usable again (no Locked or No key badge)', !/Locked|No key/.test(await c.locator('[data-settings-row^="provider:"]').first().innerText()))
   await c.close()
+
+  // --- Locking while editors are open in other panels ---------------------------------------------
+  const pe = await openPanel(), me = await openPanel()
+  await openSettings(pe, 'providers'); await pe.locator('[data-settings-row^="provider:"]').first().click()
+  await pe.getByLabel('Name').or(pe.getByPlaceholder('My gateway')).first().fill('Renamed gateway')
+  await openSettings(me, 'mcp'); await me.locator('[data-settings-row^="mcp:"]').first().click()
+  const keyField = pe.getByPlaceholder('sk-…'), tokenField = me.getByPlaceholder('Optional')
+  check('open editors, unlocked: the key and token are loaded', (await keyField.inputValue()) === KEY && (await tokenField.inputValue()) === TOKEN)
+  await a.getByRole('button', { name: 'Lock now' }).click()
+  await until('locked', async () => settled(a, 'locked'))
+  const cleared = await until('editors cleared', async () => (await keyField.inputValue()) === '' && (await tokenField.inputValue()) === '', 5000).then(() => true, () => false)
+  check('lock from another panel: both open editors clear the key and token', cleared)
+  const fieldsHold = await Promise.all([pe, me].map(p => p.evaluate(vals => [...document.querySelectorAll('input, textarea')].some(e => vals.some(v => e.value.includes(v))), [KEY, TOKEN])))
+  check('lock: no form field in either panel still holds a credential', !fieldsHold.some(Boolean))
+  for (const [p, what] of [[pe, 'provider'], [me, 'MCP']]) {
+    check(`lock: the ${what} editor turns off Test, Save, reveal and the field`,
+      await p.getByRole('button', { name: 'Test connection' }).isDisabled() &&
+      await p.getByRole('button', { name: 'Save', exact: true }).isDisabled() &&
+      await p.getByRole('button', { name: /Show (key|token)/ }).isDisabled() &&
+      await p.getByPlaceholder(what === 'provider' ? 'sk-…' : 'Optional').isDisabled())
+  }
+  check('lock: the unrelated edit (the name) is kept', (await pe.getByPlaceholder('My gateway').inputValue()) === 'Renamed gateway')
+  await shot(pe, '09-provider-editor-locked-while-open')
+  requests.clear()
+  await pe.getByRole('button', { name: 'Save', exact: true }).click({ force: true }).catch(() => {})
+  check('lock: nothing is sent from a locked editor', requests.all().length === 0)
+  // Unlock again: the key comes back into the editor, the name edit is still there.
+  await a.getByRole('button', { name: 'Unlock' }).click()
+  await submit(a, [['[data-lock-current]', PASS]], 'Unlock')
+  await until('unlocked', async () => settled(a, 'unlocked'), 30000)
+  check('unlock: the open editor has its key again and keeps the name edit', await until('key back', async () => (await keyField.inputValue()) === KEY, 5000).then(() => true, () => false) && (await pe.getByPlaceholder('My gateway').inputValue()) === 'Renamed gateway')
+  await pe.close(); await me.close()
 
   // --- Change and remove ---------------------------------------------------------------------------
   await a.getByRole('button', { name: 'Change passphrase' }).click()

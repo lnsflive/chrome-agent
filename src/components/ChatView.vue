@@ -16,6 +16,8 @@ import TabPicker from './TabPicker.vue'
 import ModelPicker from './ModelPicker.vue'
 import PermissionPicker from './PermissionPicker.vue'
 import ChatMarkdown from './ChatMarkdown.vue'
+import UnlockForm from './UnlockForm.vue'
+import { lockState } from '../lib/unlock'
 
 // A temporary chat is never saved: it is gone when you start another chat or close the panel.
 const props = defineProps<{ chatId: string, initialMessages: UIMessage[], temporary?: boolean }>()
@@ -164,6 +166,9 @@ const status = computed(() => chat.value!.status)
 // source and saved chats are on write; this covers the live view too.
 const messages = computed(() => { void secretsVersion.value; return scrub(chat.value!.messages, knownSecrets()) })
 const error = computed(() => chat.value!.error)
+// Stopped because a key is locked: unlock here. The message is not sent again by itself; what was
+// typed stays in the prompt and the user sends when ready.
+const lockedError = computed(() => !!error.value && lockState.value === 'locked' && /protected by your passphrase/.test(error.value.message))
 
 function send(raw = input.value) {
   // A secret pasted into the prompt never enters the conversation, so neither the model nor the chat
@@ -574,11 +579,15 @@ const retry = (m: UIMessage) => chat.value!.regenerate({ messageId: m.id })
         color="error"
         variant="subtle"
         icon="i-lucide-circle-alert"
-        :description="error.message"
+        :description="lockedError ? 'A key this chat needs is protected by your passphrase. Unlock to continue; your message is not sent again until you send it.' : error.message"
         class="mb-2"
         :close="true"
         @update:open="chat!.clearError()"
-      />
+      >
+        <template v-if="lockedError" #actions>
+          <UnlockForm class="w-full" @unlocked="chat!.clearError()" />
+        </template>
+      </UAlert>
       <UChatPrompt
         ref="prompt"
         v-model="input"

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UnlockForm from '../UnlockForm.vue'
 import { lockState } from '../../lib/unlock'
 import { watch, computed, onUnmounted, ref } from 'vue'
 import { keys, listModels, loadModels, normalizeBaseUrl, removeProvider, saveProvider, type Provider, lockedKeys, unreadableKeys } from '../../lib/settings'
@@ -29,9 +30,20 @@ const error = ref('')
 // entered again or, when locked, until it is unlocked (the field then fills in).
 const keyLocked = computed(() => !!props.provider && lockedKeys.value.has(props.provider.id) && !form.value.key)
 const keyDamaged = computed(() => !!props.provider && unreadableKeys.value.has(props.provider.id) && !form.value.key)
-const keyBlocked = computed(() => keyLocked.value || keyDamaged.value)
+// While locked, a remembered key cannot be stored (it would need sealing) or used.
+const lockedNow = computed(() => lockState.value === 'locked' && form.value.remember)
+const keyBlocked = computed(() => keyLocked.value || keyDamaged.value || lockedNow.value)
+// Locked in this or another window while open: the key is cleared from the form and from the
+// snapshot, and hidden; other edits (name, address, options) stay.
+watch(lockState, st => {
+  if (st !== 'locked' || !form.value.remember) return
+  form.value.key = ''
+  showKey.value = false
+  snapshot.value = JSON.stringify({ ...JSON.parse(snapshot.value), key: '' })
+  error.value = 'Locked: the key was cleared from this form. Unlock to use or save it.'
+})
 watch([keyLocked, keyDamaged], ([locked, damaged]) => {
-  if (locked) error.value = 'The saved key is protected by your passphrase. Unlock in Settings → Passphrase, or enter it again.'
+  if (locked) error.value = 'The saved key is protected by your passphrase. Unlock below, or enter it again.'
   else if (damaged) error.value = 'The saved key could not be read. Enter it again.'
 }, { immediate: true })
 // Unlocked in this or another window while open: the key becomes available, unless edited.
@@ -104,14 +116,15 @@ onUnmounted(() => forget(saveId))
         <UInput v-model="form.baseUrl" placeholder="https://api.openai.com/v1" class="w-full" required type="url" />
       </UFormField>
       <UFormField label="API key">
-        <UInput v-model="form.key" :type="showKey ? 'text' : 'password'" placeholder="sk-…" class="w-full" autocomplete="off" :ui="{ trailing: 'pe-1' }">
+        <UInput v-model="form.key" :disabled="lockedNow" :type="showKey && !lockedNow ? 'text' : 'password'" placeholder="sk-…" class="w-full" autocomplete="off" :ui="{ trailing: 'pe-1' }">
           <template #trailing>
-            <UButton :icon="showKey ? 'i-lucide-eye-off' : 'i-lucide-eye'" color="neutral" variant="link" size="sm" :aria-label="showKey ? 'Hide key' : 'Show key'" @click="showKey = !showKey" />
+            <UButton :icon="showKey ? 'i-lucide-eye-off' : 'i-lucide-eye'" color="neutral" variant="link" size="sm" :aria-label="showKey ? 'Hide key' : 'Show key'" :disabled="lockedNow" @click="showKey = !showKey" />
           </template>
         </UInput>
       </UFormField>
       <USwitch v-model="form.remember" label="Remember key on this device" :description="form.remember ? (lockState === 'off' ? 'Stored unencrypted in this Chrome profile until you remove it.' : 'Stored encrypted with your passphrase until you remove it.') : 'Kept until Chrome closes.'" />
       <p v-if="error" role="alert" class="text-sm text-error break-words" data-editor-error>{{ error }}</p>
+      <UnlockForm v-if="lockState === 'locked' && (keyLocked || lockedNow)" />
       <div v-if="provider" class="pt-4 border-t border-default">
         <UButton label="Remove provider" icon="i-lucide-trash-2" color="error" variant="ghost" @click="confirmRemove = true" />
       </div>
