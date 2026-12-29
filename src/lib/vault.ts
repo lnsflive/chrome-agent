@@ -45,8 +45,8 @@ const where = (remember: boolean) => remember ? area() : session()
 export const placeholder = (e: Pick<VaultEntry, 'name' | 'kind'>) => e.kind === 'secret' ? `{{vault:${e.name}}}` : `{{env:${e.name}}}`
 
 // Every complete record in both areas, oldest first per entry.
-interface StoredRecord extends VaultEntry { where: chrome.storage.StorageArea }
-async function readRecords(): Promise<StoredRecord[]> {
+export interface StoredRecord extends VaultEntry { where: chrome.storage.StorageArea }
+export async function readRecords(): Promise<StoredRecord[]> {
   const out: StoredRecord[] = []
   for (const a of [area(), session()]) {
     const metas = await getAll<VaultEntry>('vault:', a)

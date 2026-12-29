@@ -40,7 +40,7 @@ todos:
     status: completed
   - id: lock-migration
     content: "Add restart-safe conversion for enabling, changing or removing protection and toggling chat encryption."
-    status: pending
+    status: in_progress
   - id: lock-secrets
     content: "Protect remembered secrets, provider keys and MCP tokens and enforce lock state across all panels and callers."
     status: pending
@@ -72,7 +72,9 @@ of tool results, provider traffic, the live chat, history and exports, with scre
 from documents a Secret was typed into. Verification: `pnpm build`, `pnpm test` 68 pass, `pnpm e2e`
 78 + 39 + 50 + 78 pass (`tests/e2e-vault.mjs` is the vault suite). Cross-area moves use
 immutable revision records. `src/lib/lock.ts` holds the passphrase format (`tests/lock.test.ts`),
-not yet wired to any record. Next todo: `lock-migration`.
+and `src/lib/protect.ts` the conversion for credentials and vault secrets (`tests/protect.test.ts`),
+neither wired into the app yet. `lock-migration` still needs the chat-encryption toggle, which
+lands with `lock-chats-option`. Next todo: `lock-secrets`.
 
 Read the [product baseline](reference/product.plan.md), [storage design and results](storage-and-vault/storage.plan.md),
 [Settings design and wireframes](storage-and-vault/settings.plan.md) and
@@ -214,6 +216,13 @@ PBKDF2-SHA-256 parameters (600,000 iterations, 16-byte salt) and an encrypted ve
 are `{ v, k, iv, ct }` sealed with AES-GCM-256, fresh 96-bit IVs and the storage key, format and
 key version as authenticated data; `lock:unlocked` in session storage holds the raw key and its
 version, checked against the verifier before use.
+
+`src/lib/protect.ts` converts in one restart-safe step: it removes every local copy nothing uses
+(older vault revisions, values without metadata, remembered copies behind session-only entries),
+then writes `lock:config` and every converted record in a single `set` call, so an interruption
+leaves the old or the new state. Unreadable records stop it unchanged. Turning protection off
+writes `{ version: 0, last }` so versions are never reused. A Web Lock with a timeout serializes
+conversions across panels.
 
 Implementation references are the [Chrome storage API](https://developer.chrome.com/docs/extensions/reference/api/storage),
 [Chrome scripting API](https://developer.chrome.com/docs/extensions/reference/api/scripting)
