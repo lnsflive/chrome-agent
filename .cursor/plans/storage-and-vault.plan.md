@@ -68,14 +68,15 @@ the bottom of the chat sidebar. Users can recover from save failures and choose 
 
 2026-12-29 on `main`, committed locally, not pushed or deployed. Every todo is done: storage and
 save recovery, Settings in the sidebar, the portable vault, passphrase protection and optional
-chat-history encryption, with README, product reference and screenshots current. Chat writers,
-background maintenance and conversions coordinate through one lock in two modes
-([F-001](storage-and-vault/findings/F-001-protected-write-lock.plan.md)). `src/lib/lock.ts` is the
-format, `src/lib/protect.ts` the conversion and lock, `src/lib/unlock.ts` the shared state,
-`src/lib/history.ts` the sealed chat path. Verification: `pnpm build`, `pnpm test` 112 pass,
-`pnpm e2e` 78 + 39 + 50 + 79 + 40 + 30 pass; `node scripts/capture-readme.mjs` regenerated all
-nine README screenshots. Waiting on review, then push and deploy when authorized; archive this
-plan after that.
+chat-history encryption, with README, product reference and screenshots current. Final review
+corrections are in: a passphrase change keeps the chat setting in force when it commits and open
+Passphrase screens follow the switch; locking closes draft-only chats too and restores their text
+on unlock; a conversion's switch alone puts every record in its intended form, and a failed
+session write after it only leaves this window locked. Chat writers, background maintenance and
+conversions coordinate through one lock in two modes
+([F-001](storage-and-vault/findings/F-001-protected-write-lock.plan.md)). Verification:
+`pnpm build`, `pnpm test` 115 pass, `pnpm e2e` 78 + 39 + 50 + 79 + 40 + 39 pass. The plan stays
+active until the work is pushed and deployed (on authorization); archive it after that.
 
 Read the [product baseline](reference/product.plan.md), [storage design and results](storage-and-vault/storage.plan.md),
 [Settings design and wireframes](storage-and-vault/settings.plan.md) and

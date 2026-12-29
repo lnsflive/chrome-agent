@@ -167,7 +167,9 @@ onUnmounted(() => contentResized.disconnect())
 const count = computed(() => chat.value!.messages.length)
 defineExpose({
   messages: () => JSON.parse(JSON.stringify(chat.value!.messages)) as UIMessage[],
-  count
+  count,
+  // What is in the prompt now (the locked screen keeps it in memory before this view closes).
+  draft: () => input.value
 })
 
 const status = computed(() => chat.value!.status)

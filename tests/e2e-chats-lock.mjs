@@ -22,9 +22,9 @@ const tag = randomBytes(5).toString('hex')
 const KEY = `synkey-${tag}`, PASS = `synpass-${tag}`, PASS2 = `synpass2-${tag}`
 // Chat text that must never be readable in storage while chats are sealed.
 const Q1 = `synq1-${tag}`, Q2 = `synq2-${tag}`, RENAMED = `synrename-${tag}`, DRAFT = `syndraft-${tag}`
-const STREAMED = `synstream-${tag}`, LATER = `synlater-${tag}`
+const STREAMED = `synstream-${tag}`, LATER = `synlater-${tag}`, ONLY = `syndraftonly-${tag}`
 const CHAT = { 'first question': Q1, 'second question': Q2, 'renamed title': RENAMED, draft: DRAFT }
-const VALUES = { key: KEY, passphrase: PASS, 'new passphrase': PASS2, ...CHAT, streamed: STREAMED, later: LATER }
+const VALUES = { key: KEY, passphrase: PASS, 'new passphrase': PASS2, ...CHAT, streamed: STREAMED, later: LATER, 'draft-only': ONLY }
 
 const mock = await startMockProvider()
 const profile = mkdtempSync(join(tmpdir(), 'ca-chatslock-'))
@@ -214,6 +214,49 @@ try {
   })
   check('after unlock: the interrupted chat is saved (sealed) without resending', requests.all().length === 0 && /Say the phrase/.test(await a.locator('body').innerText()) && saved > 0 && (await plain('local', { q: 'Say the phrase' })).length === 0)
 
+  // --- A new chat with only a draft, locked from another panel -----------------------------------
+  await a.locator('header').getByRole('button', { name: 'New chat', exact: true }).click()
+  const draftOnlyId = await a.locator('[data-chat-id]').getAttribute('data-chat-id')
+  await prompt(a).fill(ONLY)
+  await a.waitForTimeout(600)
+  check('draft-only chat: its draft is stored sealed', !(await plain('local', { o: ONLY })).length && await sw.evaluate(async id => !!(await chrome.storage.local.get(`draft:${id}`))[`draft:${id}`], draftOnlyId))
+  // More typed after the last save: kept too.
+  await prompt(a).fill(`${ONLY} more`)
+  const d = await openPanel()
+  await lockNow(d)
+  check('draft-only chat: locking elsewhere closes it to the locked screen, its text not shown', await ok(a.locator('[data-locked-chat]').waitFor({ timeout: 5000 })) && !(await a.locator('body').innerText()).includes('syndraftonly') && !(await prompt(a).count()))
+  check('draft-only chat: no save failure banner while locked, the locked screen says unsaved work is kept', !(await a.locator('[data-save-failures]').count()) && await a.locator('[data-locked-waiting]').isVisible())
+  await shot(a, '04-draft-only-locked')
+  check('draft-only chat: nothing readable reached storage', !(await plain('local', { o: ONLY })).length)
+  requests.clear()
+  await unlockIn(d)
+  await d.close()
+  check('draft-only chat: unlock restores the latest text in the prompt and sends nothing', await ok(until('restored', async () => !(await a.locator('[data-locked-chat]').count()) && (await prompt(a).inputValue()) === `${ONLY} more`, 10000)) && requests.all().length === 0 && !(await a.locator('article').count()),
+    `${await a.locator('[data-locked-chat]').count()} | ${(await prompt(a).inputValue().catch(() => 'no prompt')).replace(ONLY, 'X')} | ${await a.locator('[data-chat-id]').getAttribute('data-chat-id').catch(() => '-') === draftOnlyId}`)
+  await a.waitForTimeout(800)
+  check('draft-only chat: the latest text is then saved sealed', !(await plain('local', { o: ONLY })).length && await sw.evaluate(async id => { const v = (await chrome.storage.local.get(`draft:${id}`))[`draft:${id}`]; return !!v && typeof v === 'object' }, draftOnlyId))
+
+  // --- Two open Passphrase screens follow each other ------------------------------------------------
+  const e1 = await openPanel(), e2 = await openPanel()
+  await passphrase(e1); await passphrase(e2)
+  const s1 = e1.locator('[data-lock-chats]').getByRole('switch'), s2 = e2.locator('[data-lock-chats]').getByRole('switch')
+  await s1.click()
+  await until('off in e1', async () => (await s1.getAttribute('aria-checked')) === 'false' && !(await s1.isDisabled()), 30000)
+  check('switch: turning chats off in one panel shows in an already-open Passphrase screen', await ok(until('e2 follows', async () => (await s2.getAttribute('aria-checked')) === 'false', 5000)))
+  await s2.click()
+  await until('on in e2', async () => (await s2.getAttribute('aria-checked')) === 'true' && !(await s2.isDisabled()), 30000)
+  check('switch: and back on from the other panel', await ok(until('e1 follows', async () => (await s1.getAttribute('aria-checked')) === 'true', 5000)))
+  // Rotation in e1 with its screen opened while chats were off in e2's eyes: chats stay on.
+  await e1.getByRole('button', { name: 'Change passphrase' }).click()
+  await submit(e1, [['[data-lock-current]', PASS], ['[data-lock-new]', PASS2], ['[data-lock-confirm]', PASS2]], 'Change passphrase')
+  await until('changed', async () => !(await e1.locator('[data-lock-form]').count()), 30000)
+  check('change from a second screen keeps chat encryption on, in both screens', (await s1.getAttribute('aria-checked')) === 'true' && await ok(until('e2 on', async () => (await s2.getAttribute('aria-checked')) === 'true', 5000)) && !(await plain('local', CHAT)).length)
+  // Back to the original passphrase for the rest of the run.
+  await e1.getByRole('button', { name: 'Change passphrase' }).click()
+  await submit(e1, [['[data-lock-current]', PASS2], ['[data-lock-new]', PASS], ['[data-lock-confirm]', PASS]], 'Change passphrase')
+  await until('changed back', async () => !(await e1.locator('[data-lock-form]').count()), 30000)
+  await e1.close(); await e2.close()
+
   // --- Restart --------------------------------------------------------------------------------------
   await ctx.close()
   ;({ sw, id: extId } = await launch())
@@ -256,6 +299,8 @@ try {
   await until('locked', () => settled(a, 'locked'))
   await unlockIn(a, PASS2)
   await closeSettings(a)
+  await sidebar(a)
+  await a.locator('[data-chat-row]').filter({ hasText: Q1 }).locator('button').first().click()
   check('change: the new passphrase opens chats', await ok(until('open', async () => (await a.locator('article').count()) > 0, 10000)))
   await passphrase(a)
   await sw2.click()

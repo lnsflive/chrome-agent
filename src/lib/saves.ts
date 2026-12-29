@@ -17,6 +17,9 @@ export interface Failure {
   // does not replay this older one.
   editor?: boolean
   full: boolean
+  // Refused because chat history is locked: written after unlock (retryUnsaved), not a failure to
+  // report in the banner.
+  locked?: boolean
   retry: () => Promise<boolean>
 }
 
@@ -32,7 +35,7 @@ export function storageFull(e: unknown) {
 
 // Run one write for a record. Only the outcome of the record's latest write decides whether its
 // warning shows, so an older write finishing late can neither clear nor raise it.
-export async function track(id: string, info: Omit<Failure, 'id' | 'full' | 'retry'>, write: () => Promise<void>): Promise<boolean> {
+export async function track(id: string, info: Omit<Failure, 'id' | 'full' | 'retry' | 'locked'>, write: () => Promise<void>): Promise<boolean> {
   const n = (latest.get(id) ?? 0) + 1
   latest.set(id, n)
   try {
@@ -40,8 +43,9 @@ export async function track(id: string, info: Omit<Failure, 'id' | 'full' | 'ret
     if (latest.get(id) === n) failures.delete(id)
     return true
   } catch (e) {
-    console.error(`Chrome Agent: could not save ${info.kind}${storageFull(e) ? ' (storage full)' : ''}`)
-    if (latest.get(id) === n) failures.set(id, { ...info, id, full: storageFull(e), retry: () => track(id, info, write) })
+    const locked = /protected by your passphrase/.test(String((e as Error)?.message ?? ''))
+    if (!locked) console.error(`Chrome Agent: could not save ${info.kind}${storageFull(e) ? ' (storage full)' : ''}`)
+    if (latest.get(id) === n) failures.set(id, { ...info, id, full: storageFull(e), locked, retry: () => track(id, info, write) })
     return false
   }
 }
@@ -75,7 +79,7 @@ export function exclusiveWith<T>(lock: (inner: () => Promise<T>) => Promise<T>, 
 // editor's Save.
 export async function retryUnsaved() {
   for (const f of [...failures.values()]) {
-    if (!f.editor && (f.kind === 'chat' || f.kind === 'draft' || f.kind === 'chats')) await f.retry()
+    if (!f.editor && (f.locked || f.kind === 'chat' || f.kind === 'draft' || f.kind === 'chats')) await f.retry()
   }
 }
 

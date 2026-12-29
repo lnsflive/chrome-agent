@@ -159,14 +159,20 @@ export class ChangedElsewhere extends Error {
 
 // Convert from the active protection (`from`, null when off) to `to` (null turns it off). `to`'s
 // config says whether chats are sealed too; a change of only that setting keeps the key.
-export function convert(from: Unlocked | null, to: { config: LockConfig, unlocked: Unlocked } | null, wait?: number) {
+export function convert(from: Unlocked | null, target: { config: LockConfig, unlocked: Unlocked } | null, wait?: number) {
+  let to = target
   return withProtectLock(async () => {
     await migrate()
     const { config, last } = await readConfig()
     if ((config?.version ?? 0) !== (from?.version ?? 0)) throw new ChangedElsewhere()
     const sameKey = !!to && !!from && to.config.version === from.version
     if (to && !sameKey && to.config.version <= last) throw new Error('A new passphrase needs a newer version. Nothing was done.')
+    // A new passphrase keeps the chat-encryption choice in force now, read under this lock: one
+    // made in another window after this change began is never undone by it. Only the switch
+    // itself (same key) sets it.
+    if (to && !sameKey) to = { ...to, config: { ...to.config, chats: config?.chats || undefined } }
     const sealChats = !!to?.config.chats
+    const version = to?.config.version ?? 0
     const wants = (k: string) => !!to && (!isChatKey(k) || sealChats)
     const { protect, chats, obsolete } = await inventory()
     const keys = [...protect, ...chats]
@@ -176,11 +182,11 @@ export function convert(from: Unlocked | null, to: { config: LockConfig, unlocke
     for (const k of keys) {
       if (!(k in raw)) continue
       const v = raw[k]
-      // Already in the wanted form: nothing to write. A plain record that stays plain (chats when
-      // chat encryption is off and stays off) is never rewritten, so a conversion cannot put back an
-      // older copy of a chat or draft another window saved meanwhile.
-      if (!wants(k) && inForm(k, v, 0, false)) continue
-      if (sameKey && inForm(k, v, to!.config.version, true)) continue
+      // Already in its intended form (plain, or sealed under the new version): nothing to write.
+      // Every other record is converted in the switch below, so the switch alone leaves every
+      // record in its intended form; the sweep after it is only for writes that raced. A plain
+      // record that stays plain is never rewritten, so no older copy is put back.
+      if (inForm(k, v, version, wants(k))) continue
       const p = await plainOf(from, k, v)
       if (!p.ok) { unreadable++; continue }
       // Secrets are strings; anything else in their place was not written by this extension.
@@ -196,12 +202,15 @@ export function convert(from: Unlocked | null, to: { config: LockConfig, unlocke
     // The switch: every converted record and the new configuration in one call.
     const off: OffConfig = { format: FORMAT, version: 0, last: Math.max(last, config?.version ?? 0) }
     await area().set({ ...next, [CONFIG]: to ? to.config : off })
-    // This window's unlock follows; other windows see the new version and ask again.
-    if (to) await session().set({ [UNLOCKED]: await exportUnlocked(to.unlocked) })
-    else await session().remove(UNLOCKED)
+    // This window's unlock follows; other windows see the new version and ask again. The switch
+    // above is already complete; if this write fails, this window is simply locked.
+    let sessionFailed = false
+    try {
+      if (to) await session().set({ [UNLOCKED]: await exportUnlocked(to.unlocked) })
+      else await session().remove(UNLOCKED)
+    } catch { sessionFailed = true }
     // Read back and sweep: a write that landed between the inventory and the switch is put in the
     // new form, and a copy it removed but this wrote back is removed, until a pass finds nothing.
-    const version = to?.config.version ?? 0
     for (let pass = 0; ; pass++) {
       const after = await inventory()
       const ks = [...after.protect, ...after.chats]
@@ -220,6 +229,7 @@ export function convert(from: Unlocked | null, to: { config: LockConfig, unlocke
       }
       if (Object.keys(fix).length) await area().set(fix)
     }
+    if (sessionFailed) throw new Error('Protection was changed, but this window could not stay unlocked. Unlock to continue.')
     return version
   }, wait)
 }

@@ -5,8 +5,8 @@ import ChatView from './components/ChatView.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import ChatRow from './components/ChatRow.vue'
 import { loadSettings, loaded, settings } from './lib/settings'
-import { branchChat, chatToJson, chatToMarkdown, deleteChat, fileName, lastOpen, listChats, loadChat, LockedChat, pinChat, pinWhenSaved, rememberOpen, renameChat, titleFrom, type ChatSummary } from './lib/history'
-import { forget, track, unsavedChats, unsavedDrafts } from './lib/saves'
+import { branchChat, chatToJson, chatToMarkdown, deleteChat, fileName, lastOpen, listChats, loadChat, LockedChat, saveDraft, pinChat, pinWhenSaved, rememberOpen, renameChat, titleFrom, type ChatSummary } from './lib/history'
+import { failures, forget, track, unsavedChats, unsavedDrafts } from './lib/saves'
 import SaveFailures from './components/SaveFailures.vue'
 import { currentSecrets, scrub, scrubText } from './lib/redact'
 import { loadVault } from './lib/vault'
@@ -26,6 +26,8 @@ const ready = ref(false)
 // The open chat is sealed and history is locked: its messages are not loaded or shown, and the
 // chat view (prompt, export, branch) is replaced by the unlock screen until it opens.
 const lockedChat = ref<string | null>(null)
+// Saves refused while locked, waiting in memory for the unlock.
+const waiting = computed(() => [...failures.values()].some(f => f.locked))
 
 // Chats whose save is failing are listed too, from memory, so you can still get back to them.
 // While sealed history is locked, those are listed as Locked chat too: their titles are not shown.
@@ -114,19 +116,33 @@ async function show(id: string) {
 // Locked in this or another panel while a sealed chat is open: close it to the locked screen. What
 // was not saved yet stays in memory (unsavedChats) and is saved after unlock, never sent again.
 watch(lockState, async (state, before) => {
+  // Every saved-kind chat closes, saved or not: a new chat with only a draft is history too. What
+  // was typed is kept in memory first (unsavedDrafts) and never written plain; its save is refused
+  // while locked and written sealed after unlock. The view comes back with it, nothing sent.
   if (state === 'locked' && !temporary.value && await chatsSealed()) {
-    const id = chatId.value
-    if (chats.value.some(c => c.id === id) || unsavedChats.has(id)) lockedChat.value = id
+    const id = chatId.value, typed = chatView.value?.draft()
+    if (typed) {
+      unsavedDrafts.set(id, typed)
+      // Refused now (locked), so it is listed and retried after unlock with the text in memory.
+      track(`draft:${id}`, { kind: 'draft', label: 'Draft', chatId: id }, async () => {
+        await saveDraft(id, unsavedDrafts.get(id) ?? typed)
+        unsavedDrafts.delete(id)
+      })
+    }
+    lockedChat.value = id
   }
+  // Unlocked: show the chat first, so its view takes what was typed from memory, then write the
+  // saves refused meanwhile. Nothing is sent to a model.
   if (before === 'locked' && state === 'unlocked') {
-    await retryUnsaved()
     if (lockedChat.value) await show(lockedChat.value).catch(() => {})
+    await nextTick()
+    await retryUnsaved()
   }
   await refreshHistory().catch(() => {})
 })
 async function onUnlocked() {
+  // The lock state watcher above reopens the chat and writes what waited.
   await refreshLock()
-  if (lockedChat.value) await show(lockedChat.value)
   await refreshHistory()
 }
 
@@ -165,7 +181,7 @@ async function onBranch(messages: UIMessage[], draft: string) {
 
 // Export the open chat as a file. The chat view passes its live messages, so a temporary chat or
 // one still being answered exports what is on screen.
-const chatView = ref<{ messages: () => UIMessage[], count: number } | null>(null)
+const chatView = ref<{ messages: () => UIMessage[], count: number, draft: () => string } | null>(null)
 const exportItems = computed(() => [[
   { label: 'Markdown (.md)', icon: 'i-lucide-file-text', onSelect: () => exportChat('md') },
   { label: 'JSON (.json)', icon: 'i-lucide-file-json', onSelect: () => exportChat('json') }
@@ -381,6 +397,7 @@ const deleteOpen = computed({ get: () => !!deleting.value, set: v => { if (!v) d
           <div class="space-y-1 text-center">
             <p class="text-sm text-highlighted">This chat is protected by your passphrase.</p>
             <p class="text-sm text-muted">Unlock to read and continue it.</p>
+            <p v-if="waiting" class="text-xs text-muted" data-locked-waiting>Unsaved work is kept in this panel and saved when you unlock. Closing the panel loses it.</p>
           </div>
           <UnlockForm class="w-full max-w-72" @unlocked="onUnlocked" />
         </div>

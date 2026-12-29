@@ -140,9 +140,12 @@ Optional encryption of remembered provider keys, MCP tokens and vault Secret val
 - Env values, names and settings stay readable. Encrypt chat history (Settings → Passphrase, off
   by default) also seals revisions, renamed titles and drafts whole and the automatic title in
   each pointer; revision ids, times, model and pins stay readable for listing. While locked the
-  sidebar lists Locked chat (no Rename), opening one shows an Unlock screen in place of the chat
-  (no prompt, no export), and every chat write is refused, so nothing is overwritten. Locking
-  stops a streaming reply; it stays in memory and is saved sealed on unlock, never resent.
+  sidebar lists Locked chat (Pin, Unpin and Delete only), opening one shows an Unlock screen in
+  place of the chat (no prompt, no export), and every content write is refused, so nothing is
+  overwritten. Locking closes any open saved-kind chat, including a new one with only a draft:
+  the typed text and a stopped reply stay in memory (not shown in the save banner), the chat
+  reopens on unlock with them, and they are saved sealed, never resent. A passphrase change keeps
+  the chat setting in force when it commits; open Passphrase screens follow the switch.
 
 ## Storage
 

@@ -7,7 +7,9 @@ import { failures, type Failure } from '../lib/saves'
 const props = defineProps<{ chatId: string | null }>()
 const emit = defineEmits<{ export: [], retried: [] }>()
 
-const list = computed(() => [...failures.values()])
+// Saves refused only because history is locked are not listed: the locked screen says so, and
+// they are written after unlock.
+const list = computed(() => [...failures.values()].filter(f => !f.locked))
 const full = computed(() => list.value.some(f => f.full))
 const thisChat = computed(() => list.value.some(f => f.chatId && f.chatId === props.chatId && (f.kind === 'chat' || f.kind === 'draft')))
 

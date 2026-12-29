@@ -2,7 +2,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { lockState, lockNow, refreshLock, unlock } from '../../lib/unlock'
 import { createConfig, unlockWith, WrongPassphrase } from '../../lib/lock'
-import { convert, readConfig, setChatEncryption } from '../../lib/protect'
+import { CONFIG, convert, readConfig, setChatEncryption } from '../../lib/protect'
 import { loadSettings } from '../../lib/settings'
 import { loadVault } from '../../lib/vault'
 
@@ -28,6 +28,10 @@ const chats = ref(false)
 const readChats = async () => { chats.value = !!(await readConfig().catch(() => ({ config: null }))).config?.chats }
 refreshLock().then(readChats).catch(() => {})
 watch(lockState, () => { readChats() })
+// Turned on or off in another window: this screen's switch follows at once.
+const onConfig = (changes: Record<string, unknown>, area: string) => { if (area === 'local' && CONFIG in changes) readChats() }
+if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) chrome.storage.onChanged.addListener(onConfig)
+onUnmounted(() => chrome.storage?.onChanged?.removeListener?.(onConfig))
 const chatsBusy = ref(false)
 const chatsError = ref('')
 async function toggleChats(on: boolean) {
@@ -86,10 +90,8 @@ const change = () => run(async () => {
   const from = await unlockWith(current.value, config)
   const bad = checkNew(); if (bad) throw new Error(bad)
   progress.value = 'Protecting with the new passphrase…'
-  const to = await createConfig(next.value, last)
-  // The chat-history choice carries over to the new passphrase.
-  if (config.chats) to.config.chats = true
-  await convert(from, to)
+  // The chat-history choice in force when it commits carries over (protect.ts reads it then).
+  await convert(from, await createConfig(next.value, last))
 })
 const remove = () => run(async () => {
   const { config } = await readConfig()

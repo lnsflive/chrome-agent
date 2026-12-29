@@ -312,3 +312,63 @@ test('a conversion waits at most its bound for a stalled chat write, then refuse
   await q.protect.convert(null, to)
   assert.ok((await q.protect.readConfig()).config, 'retried once the write landed')
 })
+
+// --- Stale rotation, interrupted disabling (final review) ----------------------------------------
+
+test('a passphrase change begun with chats off keeps chat encryption turned on elsewhere meanwhile', async () => {
+  const { p } = await history()
+  const first = await p.lock.createConfig('synthetic pass', 0, FAST)
+  await p.protect.convert(null, first)
+  // Panel A begins a change (its new config says chats off); it waits on the lock held by B's switch.
+  const b = await panel()
+  const { config } = await b.protect.readConfig()
+  const ub = await b.lock.unlockWith('synthetic pass', config!)
+  const gate = fake.hold('local', 'set', /^lock:config$/)
+  const enabling = b.protect.setChatEncryption(ub, true)
+  await gate.reached
+  const second = await p.lock.createConfig('synthetic pass two', config!.version, FAST)
+  assert.ok(!second.config.chats, 'the change was prepared with chats off')
+  const changing = p.protect.convert(first.unlocked, second)
+  await settle()
+  gate.open()
+  await enabling
+  await changing
+  const after = (await p.protect.readConfig()).config!
+  assert.ok(after.chats && after.version === second.config.version, 'chat encryption kept through the change')
+  assert.deepEqual(plaintext(...ALL), [], 'the draft and every chat stay sealed')
+  const r = await restart()
+  await assert.rejects(r.history.loadDraft('c1'), /protected by your passphrase/)
+  await r.unlock.unlock('synthetic pass two')
+  assert.equal(await r.history.loadDraft('c1'), 'synthetic-draft-text')
+})
+
+test('turning chat encryption off: the switch alone leaves every record readable, even if the session write then fails', async () => {
+  const { p } = await history()
+  const to = await protectChats(p)
+  fake.fail('session', 'set', /^lock:unlocked$/, 1)
+  await assert.rejects(p.protect.setChatEncryption(to.unlocked, false), /could not stay unlocked/)
+  const switchSet = fake.calls.filter(c => c.op === 'set' && c.keys.includes('lock:config')).at(-1) as { items: Record<string, unknown> }
+  const sealedInSwitch = Object.entries(switchSet.items).filter(([k, v]) => /^(chat|title|draft):/.test(k) && p.lock.isSealed(v))
+  assert.deepEqual(sealedInSwitch, [], 'the switch wrote nothing sealed')
+  // Every chat record is plain now, whatever happened after the switch.
+  assert.equal(plaintext(...ALL).length, ALL.length)
+  const sealedLeft = Object.entries(fake.stores.local!).filter(([k, v]) => /^(chat|title|draft):/.test(k) && p.lock.isSealed(v))
+  assert.deepEqual(sealedLeft.map(([k]) => k.split(':')[0]), [], 'no chat record left sealed')
+  const r = await restart()
+  assert.equal(await r.history.loadDraft('c1'), 'synthetic-draft-text', 'after a restart, locked or not, the draft reads')
+  assert.equal((await r.history.loadChat('c1')).length, 2)
+})
+
+test('turning chat encryption off with the conversion stopped right after its switch still leaves every record in its form', async () => {
+  const { p } = await history()
+  const to = await protectChats(p)
+  // Fail every read after the switch: the sweep cannot run, so only the switch counts.
+  let switched = false
+  const realSet = chrome.storage.local.set.bind(chrome.storage.local)
+  ;(chrome.storage.local as { set: unknown }).set = async (items: Record<string, unknown>) => { await realSet(items); if ('lock:config' in items) switched = true }
+  const realGet = chrome.storage.local.get.bind(chrome.storage.local)
+  ;(chrome.storage.local as { get: unknown }).get = async (k: unknown) => { if (switched) throw new Error('browser closed'); return realGet(k as never) }
+  await assert.rejects(p.protect.setChatEncryption(to.unlocked, false))
+  ;(chrome.storage.local as { get: unknown }).get = realGet
+  assert.equal(plaintext(...ALL).length, ALL.length, 'every chat record is plain from the switch alone')
+})

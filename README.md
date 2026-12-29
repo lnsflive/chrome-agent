@@ -292,15 +292,22 @@ shortcut are Chrome's own.
   AES-GCM under a key derived from your passphrase (PBKDF2-SHA-256, 600,000 iterations). The
   passphrase is never stored. Unlocking lasts until Chrome closes or you lock it; while locked,
   chats and MCP tools that need a protected key do not run. Env values, entry names and settings
-  stay readable. **Encrypt chat history** (off by default) seals messages, titles and drafts too:
-  while locked, chats are listed as Locked chat and cannot be opened, exported or changed, and a
-  reply that finishes after a lock is kept in the panel and saved once you unlock. Pins and chat
-  times stay readable. There is no recovery: if you forget it, remove the protected items and
+  stay readable. **Encrypt chat history** (off by default) seals messages, titles and drafts,
+  including a new chat that only has a draft. While locked, chats are listed as Locked chat: they
+  cannot be opened, exported, renamed, continued or branched, and nothing in them is overwritten.
+  You can still pin, unpin or delete a locked chat. Locking stops a reply that is streaming; what
+  had arrived, and anything you had typed, is kept in the panel and saved encrypted once you unlock
+  (closing the panel first loses it), and nothing is sent again. Pins, chat times and model names
+  stay readable. There is no recovery: if you forget it, remove the protected items and
   enter them again. Removing the passphrase makes those items, and chats, plain text again. Earlier
   unencrypted copies may remain on disk until the browser reuses that space.
 - The extension asks for access to all sites so it can read and capture any tab you ask about,
-  run a site's WebMCP actions, and click or type in a tab after you confirm each one. A page action is the site's own code
-  and can change things on that site (add to a cart, save a record) as your signed-in user.
+  run a site's WebMCP actions, and click or type in a tab. Whether it asks first depends on the
+  permission mode: **Manual** asks before every action that can change something, **Auto** (the
+  default) runs ordinary actions on its own and asks before ones that look unsafe, and **Full
+  access** never asks. In every mode, payment and one-time-code fields are refused and a password
+  field takes only a vault secret. A page action is the site's own code and can change things on
+  that site (add to a cart, save a record) as your signed-in user.
 
 ## License
 

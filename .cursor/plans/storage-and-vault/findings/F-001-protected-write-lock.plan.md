@@ -45,6 +45,13 @@ Guarantees, for each chat or protected record:
   force when it lands. No write lands in the old form after a switch.
 - A conversion writes only records whose form changes. Setting a passphrase with chat encryption
   off rewrites no chat record, so it cannot replace a newer chat, title or draft.
+- The conversion's switch, one `set` with the new configuration, alone leaves every record in its
+  intended form: anything not already plain-and-meant-plain or sealed under the new version is
+  converted in it. The sweep after it only catches writes that raced; an interruption after the
+  switch (a failed session write, a closed window) leaves nothing in the wrong form, and a failed
+  session write only leaves this window locked.
+- A new passphrase takes the chat-encryption setting in force when it commits, read under the
+  exclusive lock, never the one its screen saw when the change began.
 - While chat history is sealed and locked, every chat record reads as locked, including one found
   plain: nothing is shown, returned, exported or overwritten, and nothing is removed (deletes
   excepted). Unlocked, a stray plain record reads normally and is sealed in place, unchanged.
@@ -85,6 +92,11 @@ Remaining costs:
   (fails if chat writes skip the lock without a passphrase);
 - a stray plain record is refused while locked, kept, and sealed after unlock (fails if locked
   reads trust plain records);
+- a passphrase change prepared with chats off, committed after another panel turned them on,
+  keeps them on and sealed, also after a restart (fails if the change uses its own setting);
+- turning chat encryption off writes every record plain in the switch: with the session write
+  failing, and with every read failing after the switch (fails with the old skip rule, or if the
+  session failure is not tolerated);
 - a conversion facing a stalled write fails unchanged within its bound, then succeeds.
 
 `tests/protect.test.ts`: a protected write and a draft waiting behind a conversion do not hold up
