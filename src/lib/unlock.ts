@@ -11,7 +11,7 @@
 import { ref } from 'vue'
 import { session } from './store.ts'
 import { exportUnlocked, importUnlocked, isSealed, open, seal, unlockWith, type LockConfig, type Unlocked } from './lock.ts'
-import { CONFIG, UNLOCKED, readConfig, withProtectLock } from './protect.ts'
+import { CONFIG, UNLOCKED, readConfig, withWriteLock } from './protect.ts'
 
 export type LockState = 'off' | 'locked' | 'unlocked'
 export const lockState = ref<LockState>('off')
@@ -81,12 +81,12 @@ export async function openFromLocal(key: string, stored: unknown, state?: typeof
   try { return { value: await open<string>(unlocked, key, stored) } } catch { return { unreadable: true } }
 }
 
-// A write of a remembered secret, or a removal of one, under the lock conversions take (protect.ts),
-// so the two never interleave: a write lands wholly before a conversion reads, or after it switched
-// and in the new form. Only these writes take it, not every save, and Chrome releases it if a window
-// closes mid-write; a stall makes other protected writes wait at most its timeout, then fail with a
-// clear error instead of writing in the old form.
-export const protectedWrite = <T>(write: () => Promise<T>) => withProtectLock(write)
+// A write of a remembered secret, or a removal of one, under the protection lock held shared
+// (protect.ts): such writes never wait for each other, and never run while a conversion holds it
+// exclusive, so a write lands wholly before a conversion reads, or after it switched and in the
+// new form. Chrome releases the lock if a window closes mid-write; waiting behind a conversion is
+// bounded by its timeout and fails with a clear error instead of writing in the old form.
+export const protectedWrite = <T>(write: () => Promise<T>) => withWriteLock(write)
 
 // Chat history is sealed too (an option of passphrase protection, off unless turned on).
 export async function chatsSealed() {

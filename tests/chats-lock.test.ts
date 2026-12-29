@@ -183,3 +183,132 @@ test('a conflicting revision from another window is resolved into its own sealed
   assert.ok(list.some(c => / · from another window$/.test(c.title)), JSON.stringify(list.map(c => c.title)))
   assert.deepEqual(plaintext('synthetic-from-a', 'synthetic-from-b', 'synthetic-renamed-title'), [])
 })
+
+// --- Coordination across every chat writer (review reproductions) -------------------------------
+const settle = () => new Promise(r => setTimeout(r, 30))
+
+test('initial passphrase with chats off: a newer draft from another panel during the switch is kept, and plain chats are not rewritten', async () => {
+  const p = await panel(), q = await panel()
+  await p.history.saveChat('c1', [msg('m1', 'user', 'synthetic-q')])
+  await p.history.saveDraft('c1', 'synthetic-old-draft')
+  const chatBefore = structuredClone(fake.stores.local!['chat:c1:' + (fake.stores.local!['meta:c1'] as { rev: string }).rev])
+  // Hold the conversion's switch (the set that writes lock:config).
+  const gate = fake.hold('local', 'set', /^lock:config$/)
+  const converting = p.protect.convert(null, await p.lock.createConfig('synthetic pass', 0, FAST))
+  await gate.reached
+  const newer = q.history.saveDraft('c1', 'synthetic-new-draft')
+  await settle()
+  gate.open()
+  await converting
+  await newer
+  assert.equal(fake.stores.local!['draft:c1'], 'synthetic-new-draft', 'the newer draft wins')
+  const switchSet = fake.calls.find(c => c.op === 'set' && c.keys.includes('lock:config'))!
+  assert.deepEqual(switchSet.keys.filter(k => /^(chat|meta|title|draft):/.test(k)), [], 'the switch wrote no chat record')
+  const rev = (fake.stores.local!['meta:c1'] as { rev: string }).rev
+  assert.deepEqual(fake.stores.local!['chat:c1:' + rev], chatBefore, 'the chat is as it was')
+  const r = await restart()
+  assert.equal(await r.history.loadDraft('c1'), 'synthetic-new-draft', 'after a restart too')
+})
+
+test('background conflict resolution never lands plain after chat encryption is turned on elsewhere', async () => {
+  const setup = await panel(), p0 = setup
+  const to = await setup.lock.createConfig('synthetic pass', 0, FAST)
+  await setup.protect.convert(null, to)
+  // Two panels write on top of the same revision: a conflicting sibling for the sweep to branch.
+  const a = await panel(), b = await panel()
+  await a.history.saveChat('c1', [msg('m1', 'user', 'synthetic-base')])
+  await b.history.loadChat('c1')
+  await a.history.saveChat('c1', [msg('m1', 'user', 'synthetic-base'), msg('a1', 'assistant', 'synthetic-sibling-a')])
+  await b.history.saveChat('c1', [msg('m1', 'user', 'synthetic-base'), msg('b1', 'assistant', 'synthetic-sibling-b')])
+  // Hold the sweep's branch write, then turn chat encryption on from another panel.
+  const gate = fake.hold('local', 'set', /^meta:c1-/)
+  const sweeper = await panel()
+  await sweeper.history.listChats()
+  const sweepReached = await Promise.race([gate.reached.then(() => true), settle().then(() => false)])
+  const c = await panel()
+  const { config } = await c.protect.readConfig()
+  const u = await c.lock.unlockWith('synthetic pass', config!)
+  const enabling = c.protect.setChatEncryption(u, true)
+  await settle()
+  gate.open()
+  await sweeper.history.settled()
+  await enabling
+  await sweeper.history.listChats(); await sweeper.history.settled()
+  assert.ok(sweepReached, 'the sweep reached its branch write before encryption was turned on')
+  // Every chat record written once chat encryption was on was sealed: none landed plain and was
+  // only repaired later (the guarantee, not the conversion's own after-sweep).
+  const writes = fake.calls.filter(c => c.op === 'set' && (c as { done?: boolean }).done && c.items) as Array<{ items: Record<string, unknown> }>
+  const on = writes.findIndex(w => (w.items['lock:config'] as { chats?: boolean } | undefined)?.chats)
+  const plainAfter = writes.slice(on + 1).flatMap(w => Object.entries(w.items))
+    .filter(([k, v]) => /^(chat|title|draft):/.test(k) ? !p0.lock.isSealed(v) : /^meta:/.test(k) && (v as { title?: unknown }).title !== undefined)
+  assert.ok(on >= 0)
+  assert.deepEqual(plainAfter.map(([k]) => k.split(':')[0]), [], 'no chat record written plain after the switch')
+  assert.deepEqual(plaintext('synthetic-sibling-a', 'synthetic-sibling-b', 'synthetic-base', 'from another window'), [], 'nothing of the branch is readable')
+  // Locked: the branch is listed as Locked chat, its title hidden.
+  await c.unlock.lockNow()
+  const list = await (await panel()).history.listChats()
+  assert.ok(list.length >= 2 && list.every(x => x.locked && x.title === 'Locked chat'), JSON.stringify(list.map(x => x.title)))
+})
+
+test('a draft write started before protection cannot land plain after chat encryption is on; locked reads refuse it', async () => {
+  const p = await panel(), q = await panel()
+  await p.history.saveChat('c1', [msg('m1', 'user', 'synthetic-q')])
+  const gate = fake.hold('local', 'set', /^draft:c1$/)
+  const drafting = p.history.saveDraft('c1', 'synthetic-early-draft')
+  await gate.reached
+  // While the draft write is held, another panel sets a passphrase and turns chats on. Both wait
+  // for the draft, which holds the lock shared, so they cannot switch under it.
+  const to = await q.lock.createConfig('synthetic pass', 0, FAST)
+  const protecting = q.protect.convert(null, to).then(() => q.protect.setChatEncryption(to.unlocked, true))
+  await settle()
+  assert.equal((await q.protect.readConfig()).config, null, 'no switch while a chat write is in flight')
+  gate.open()
+  await drafting
+  await protecting
+  assert.deepEqual(plaintext('synthetic-early-draft', 'synthetic-q'), [], 'the draft ends sealed')
+  const writes = fake.calls.filter(c => c.op === 'set' && (c as { done?: boolean }).done && c.items) as Array<{ items: Record<string, unknown> }>
+  const on = writes.findIndex(w => (w.items['lock:config'] as { chats?: boolean } | undefined)?.chats)
+  assert.ok(on >= 0 && !writes.slice(on + 1).some(w => typeof w.items['draft:c1'] === 'string'), 'no plain draft written after chats were sealed')
+  const first = writes.findIndex(w => 'lock:config' in w.items)
+  assert.ok(writes.findIndex(w => w.items['draft:c1'] === 'synthetic-early-draft') < first, 'the held draft landed before any switch')
+  await q.unlock.lockNow()
+  const r = await restart()
+  await assert.rejects(r.history.loadDraft('c1'), /protected by your passphrase/, 'locked: not returned')
+  await r.unlock.unlock('synthetic pass')
+  assert.equal(await r.history.loadDraft('c1'), 'synthetic-early-draft', 'unlocked: the draft is there')
+})
+
+test('locked history refuses a plaintext record it did not expect, keeps it, and seals it after unlock', async () => {
+  const { p } = await history()
+  await protectChats(p)
+  // A record left plain (an older build, a stray write): pointer title, renamed title, draft.
+  fake.stores.local!['draft:c1'] = 'synthetic-stray-draft'
+  fake.stores.local!['title:c2'] = 'synthetic-stray-title'
+  await p.unlock.lockNow()
+  const q = await panel()
+  await assert.rejects(q.history.loadDraft('c1'), /protected by your passphrase/)
+  const list = await q.history.listChats(); await q.history.settled()
+  assert.ok(list.every(c => c.locked && c.title === 'Locked chat'), 'no stray title shown')
+  assert.equal(fake.stores.local!['draft:c1'], 'synthetic-stray-draft', 'kept as it is while locked')
+  assert.equal(fake.stores.local!['title:c2'], 'synthetic-stray-title')
+  await q.unlock.unlock('synthetic pass')
+  assert.equal(await q.history.loadDraft('c1'), 'synthetic-stray-draft', 'unlocked: readable, nothing discarded')
+  await q.history.listChats(); await q.history.settled()
+  assert.deepEqual(plaintext('synthetic-stray-draft', 'synthetic-stray-title'), [], 'and sealed in place')
+  assert.ok((await q.history.listChats()).some(c => c.title === 'synthetic-stray-title'))
+})
+
+test('a conversion waits at most its bound for a stalled chat write, then refuses unchanged', async () => {
+  const p = await panel(), q = await panel()
+  await p.history.saveChat('c1', [msg('m1', 'user', 'synthetic-q')])
+  const gate = fake.hold('local', 'set', /^draft:c1$/)
+  const drafting = p.history.saveDraft('c1', 'synthetic-stalled')
+  await gate.reached
+  const before = structuredClone(fake.stores.local)
+  const to = await q.lock.createConfig('synthetic pass', 0, FAST)
+  await assert.rejects(q.protect.convert(null, to, 50), /Try again in a moment/)
+  assert.deepEqual(fake.stores.local, before, 'nothing changed')
+  gate.open(); await drafting
+  await q.protect.convert(null, to)
+  assert.ok((await q.protect.readConfig()).config, 'retried once the write landed')
+})

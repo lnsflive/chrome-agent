@@ -13,7 +13,7 @@ export function installFakeChrome(opts: { getKeys?: boolean } = {}) {
   const stores: Record<string, Data> = { local: {}, session: {} }
   const listeners: Array<(changes: Record<string, { oldValue?: unknown, newValue?: unknown }>, area: string) => void> = []
   const rules: Rule[] = []
-  const calls: Array<{ area: string, op: Op, keys: string[] }> = []
+  const calls: Array<{ area: string, op: Op, keys: string[], items?: Data }> = []
 
   async function check(area: string, op: Op, keys: string[]) {
     calls.push({ area, op, keys })
@@ -37,6 +37,7 @@ export function installFakeChrome(opts: { getKeys?: boolean } = {}) {
       },
       async set(items: Data) {
         await check(name, 'set', Object.keys(items))
+        calls.push({ area: name, op: 'set', keys: Object.keys(items), items: clone(items) as Data, done: true } as never)
         const changes: Record<string, { oldValue?: unknown, newValue?: unknown }> = {}
         for (const [k, v] of Object.entries(items)) { changes[k] = { oldValue: data()[k], newValue: clone(v) }; data()[k] = clone(v) }
         notify(name, changes)

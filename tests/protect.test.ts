@@ -329,25 +329,28 @@ test('an edit cannot drop a damaged credential by saving without a key', async (
   assert.ok(`cred:${prov.id}` in fake.stores.local!, 'the damaged record is kept')
 })
 
-test('a protected write waiting for the lock does not hold up this panel\'s other saves', async () => {
+test('a protected write waiting behind a conversion does not hold up this panel\'s queue; chat saves wait for the conversion, then land in its form', async () => {
   const p = await panel(), q = await panel()
   await p.settings.loadSettings(); await q.settings.loadSettings()
-  // Another window holds the protection lock (a conversion paused before its switch).
+  // Another window converts (paused before its switch, holding the lock exclusive).
   fake.stores.local!['vaultval:ghost:1'] = 'synthetic-ghost'
   const gate = fake.hold('local', 'remove', /ghost/)
   const converting = q.protect.convert(null, await q.lock.createConfig('synthetic pass', 0, FAST))
   await gate.reached
-  // This panel queues a remembered-secret save (it must wait for the lock), then a draft save.
+  // This panel queues a remembered-secret save and a draft save. Both wait for the lock, outside
+  // the queue; an unrelated write (a pin, the open chat) runs at once in the same panel.
   const secret = p.vault.saveEntry({ name: 'PW', kind: 'secret', remember: true, value: 'synthetic-queued' })
+  const draft = p.history.saveDraft('c1', 'an ordinary draft')
   await new Promise(r => setTimeout(r, 10))
   const t0 = Date.now()
-  await p.history.saveDraft('c1', 'an ordinary draft')
-  await p.history.saveChat('c1', [{ id: 'm1', role: 'user', parts: [{ type: 'text', text: 'hello' }] }] as never)
-  assert.ok(Date.now() - t0 < 500, 'the draft and chat saves did not wait for the lock')
-  assert.equal(fake.stores.local!['draft:c1'], 'an ordinary draft')
+  await p.history.rememberOpen('c1')
+  await p.history.pinChat('c1', true)
+  assert.ok(Date.now() - t0 < 500, 'writes that need no lock do not wait behind those waiting for it')
+  assert.equal(fake.stores.local!['draft:c1'], undefined, 'the draft waits: nothing lands mid-conversion')
   gate.open()
   await converting
-  // The session is unlocked in q's window only; p sees the new config and the shared unlock.
   await secret
+  await draft
+  assert.equal(fake.stores.local!['draft:c1'], 'an ordinary draft', 'then lands, in the form after the switch')
   assert.deepEqual(plaintextIn('synthetic-queued'), [], 'the queued secret lands sealed')
 })

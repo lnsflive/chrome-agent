@@ -29,15 +29,38 @@ export interface OffConfig { format: number, version: 0, last: number }
 // conversion, and waited on for at most `wait` ms, so a stalled panel cannot freeze the others
 // (the reason a lock around every save was dropped).
 const LOCK = 'chrome-agent-protect'
-export async function withProtectLock<T>(fn: () => Promise<T>, wait = 10_000): Promise<T> {
+// The protection lock, one Web Lock shared by every window, in two modes. Every write of a
+// protected or chat record holds it shared: such writes never wait for each other, across windows or
+// in one. A conversion holds it exclusive: it waits for the writes in flight to land, and no write
+// starts until it has switched and swept. Web Locks grants requests in order, so a conversion is
+// not starved by a stream of writes, and a write queued behind a conversion waits at most `wait`.
+// Order, everywhere: this lock first, then a panel's queue (saves.ts). A holder never requests it
+// again, and a conversion never joins a panel's queue, so the two cannot deadlock.
+async function withLock<T>(mode: LockMode, fn: () => Promise<T>, wait: number): Promise<T> {
   const locks = (globalThis.navigator as Navigator | undefined)?.locks
   if (!locks) return fn()
   try {
-    return await locks.request(LOCK, { signal: AbortSignal.timeout(wait) }, fn)
+    return await locks.request(LOCK, { mode, signal: AbortSignal.timeout(wait) }, fn)
   } catch (e) {
     if ((e as Error).name === 'TimeoutError' || (e as Error).name === 'AbortError') throw new Error('Another window is changing passphrase protection. Try again in a moment.')
     throw e
   }
+}
+// A conversion: exclusive.
+export const withProtectLock = <T>(fn: () => Promise<T>, wait = 10_000) => withLock('exclusive', fn, wait)
+// A write of a protected or chat record: shared with other writes, never during a conversion.
+export const withWriteLock = <T>(fn: () => Promise<T>, wait = 10_000) => withLock('shared', fn, wait)
+// Background repair that must not wait: runs only if no conversion holds or waits for the lock.
+export async function ifNoConversion<T>(fn: () => Promise<T>): Promise<T | undefined> {
+  const locks = (globalThis.navigator as Navigator | undefined)?.locks
+  if (!locks) return fn()
+  return locks.request(LOCK, { mode: 'shared', ifAvailable: true }, lock => lock ? fn() : undefined)
+}
+// Repair that rewrites records other windows may write: runs only if nobody holds the lock at all.
+export async function ifIdle<T>(fn: () => Promise<T>): Promise<T | undefined> {
+  const locks = (globalThis.navigator as Navigator | undefined)?.locks
+  if (!locks) return fn()
+  return locks.request(LOCK, { mode: 'exclusive', ifAvailable: true }, lock => lock ? fn() : undefined)
 }
 
 export async function readConfig(): Promise<{ config: LockConfig | null, last: number }> {
@@ -136,7 +159,7 @@ export class ChangedElsewhere extends Error {
 
 // Convert from the active protection (`from`, null when off) to `to` (null turns it off). `to`'s
 // config says whether chats are sealed too; a change of only that setting keeps the key.
-export function convert(from: Unlocked | null, to: { config: LockConfig, unlocked: Unlocked } | null) {
+export function convert(from: Unlocked | null, to: { config: LockConfig, unlocked: Unlocked } | null, wait?: number) {
   return withProtectLock(async () => {
     await migrate()
     const { config, last } = await readConfig()
@@ -153,9 +176,11 @@ export function convert(from: Unlocked | null, to: { config: LockConfig, unlocke
     for (const k of keys) {
       if (!(k in raw)) continue
       const v = raw[k]
-      // Already in the wanted form under the same key: nothing to write.
-      if (sameKey && inForm(k, v, to!.config.version, wants(k))) continue
-      if (!to && !from && inForm(k, v, 0, false)) continue
+      // Already in the wanted form: nothing to write. A plain record that stays plain (chats when
+      // chat encryption is off and stays off) is never rewritten, so a conversion cannot put back an
+      // older copy of a chat or draft another window saved meanwhile.
+      if (!wants(k) && inForm(k, v, 0, false)) continue
+      if (sameKey && inForm(k, v, to!.config.version, true)) continue
       const p = await plainOf(from, k, v)
       if (!p.ok) { unreadable++; continue }
       // Secrets are strings; anything else in their place was not written by this extension.
@@ -196,7 +221,7 @@ export function convert(from: Unlocked | null, to: { config: LockConfig, unlocke
       if (Object.keys(fix).length) await area().set(fix)
     }
     return version
-  })
+  }, wait)
 }
 
 // Turn chat encryption on or off under the current passphrase (unlocked). Same key, same version:

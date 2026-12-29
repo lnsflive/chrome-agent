@@ -1,67 +1,96 @@
 ---
-name: "F-001 Remembered-secret writes share one cross-panel lock"
-overview: "Remembered-secret writes, credential changes and (while a passphrase is set) chat writes take the conversion's Web Lock before the panel queue; other saves never wait for it, and a locked write can wait up to 10 s for another window. Kept."
+name: "F-001 One cross-window lock coordinates conversions with every protected and chat writer"
+overview: "Conversions hold the protection Web Lock exclusive; every chat writer, credential and remembered-secret write holds it shared, so writers never wait for each other and none is in flight during a conversion. Waiting is bounded at 10 s. Kept."
 ---
 
-# F-001 Remembered-secret writes share one cross-panel lock
+# F-001 One cross-window lock coordinates conversions with every protected and chat writer
 
 No finding profile was found; the general checklist applies.
 
 ## Finding
 
-An independent review of the passphrase work found that a save in one panel could race a
-conversion in another and leave a remembered secret in plaintext on disk (or sealed under a
-retired key version) if the saving window closed between its write and its after-check. A
-credential removed during a conversion could also be written back by the conversion's switch.
+Independent reviews found that a write in one window could interleave with a conversion in another
+and leave data wrong:
+
+- a remembered secret written plain on disk, or sealed under a retired key version;
+- a credential removed during a conversion and written back by its switch;
+- a newer draft replaced by an older one when the initial conversion rewrote unchanged plain chats;
+- a background conflict branch written plain, title readable while locked, after chat encryption
+  was turned on elsewhere;
+- a draft write started before protection landing plain after chat encryption was on, and
+  `loadDraft` returning it while locked.
+
+The common cause: writers that decided plain or sealed outside any coordination with conversions.
 
 ## Decision: fixed in scope, with an accepted cost
 
-Remembered-secret writes and credential changes run under the same Web Lock as `convert`
-(`withProtectLock` in `src/lib/protect.ts`), so a write lands wholly before a conversion reads or
-after it has switched. Chrome releases the lock when a window closes.
+One Web Lock, `chrome-agent-protect` (`src/lib/protect.ts`), held in two modes:
 
-What takes the lock: `saveEntry` when the entry is remembered (the write step only), and
-`saveProvider`, `saveMcpServer`, `removeProvider`, `removeMcpServer` (their whole operation, which
-writes or removes `cred:` keys). While a passphrase is set, chat writes take it too (`saveChat`,
-`renameChat`, `saveDraft`, `branchChat`, through `chatWrite` in `src/lib/history.ts`): any
-conversion may rewrite chat records in its one switch `set`, and without the lock that `set` can
-put back a chat pointer another window just moved (a unit test reproduced it), or leave a chat
-written plain after chats were sealed. With no passphrase no conversion touches chats, so chat
-writes stay in the panel queue only; a write that decided before a passphrase was set re-checks
-inside the queue and starts again under the lock. Nothing else takes it: pins, settings,
-session-only vault entries, vault cleanup, the open-chat pointer and deletes never wait for it.
+- **Exclusive:** `convert` (set, change, remove, chat encryption on or off). It waits for every
+  shared holder in every window to finish, then reads, switches and sweeps with no writer in
+  flight.
+- **Shared** (`withWriteLock`): every write of a chat or protected record. `saveChat`,
+  `renameChat`, `saveDraft`, `branchChat`, `deleteChat` (`chatWrite` in `src/lib/history.ts`),
+  remembered vault writes, `saveProvider`, `saveMcpServer`, `removeProvider`, `removeMcpServer`.
+  Shared holders never wait for each other, in one window or across windows.
+- **Background maintenance:** the listing sweep (leftover removal and conflict resolution) holds
+  it shared with `ifAvailable`: skipped, never waiting, while a conversion holds or waits for the
+  lock, and retried on the next listing. It reads everything it acts on inside the lock. Sealing
+  stray plain chat records (written by an older build) holds it exclusive with `ifAvailable`, so
+  it runs only when no writer holds it anywhere and can never put back an older value.
 
-Order: the lock is taken first, and only then does the operation join this panel's write queue
-(`exclusiveWith` in `src/lib/saves.ts`). Waiting for the lock happens outside the queue, so a draft
-or chat save queued meanwhile runs at once instead of waiting behind it (a second review
-reproduced that wait when the lock was taken inside the queue). Vault cleanup after a save runs
-as its own queued step without the lock: records are immutable and re-read, and a value a
-conversion writes back has no metadata, which its sweep removes.
+Guarantees, for each chat or protected record:
+
+- A write's form (plain or sealed, key version) is decided inside the lock, so it is the form in
+  force when it lands. No write lands in the old form after a switch.
+- A conversion writes only records whose form changes. Setting a passphrase with chat encryption
+  off rewrites no chat record, so it cannot replace a newer chat, title or draft.
+- While chat history is sealed and locked, every chat record reads as locked, including one found
+  plain: nothing is shown, returned, exported or overwritten, and nothing is removed (deletes
+  excepted). Unlocked, a stray plain record reads normally and is sealed in place, unchanged.
+
+Ordering, to avoid deadlocks: the lock is always taken first, then this panel's write queue
+(`exclusiveWith` in `src/lib/saves.ts`). Nothing that holds the lock requests it again, nothing in
+the queue requests it, and a conversion never joins a panel queue. Web Locks grants requests in
+order, so a waiting conversion is not starved by a stream of writes, and writes queued after it
+wait for it.
 
 Remaining costs:
 
-- A protected write in one window waits while another window holds the lock (a conversion, or
-  another protected write), at most 10 s, then fails with "Another window is changing passphrase
-  protection. Try again in a moment." Its editor keeps what was typed; a chat or draft stays in
-  memory and is listed as not saved, with Retry.
-- With a passphrase set, chat saves from different windows take turns on the lock. Each holds it
-  for one short write (sealing a revision is milliseconds); a long conversion (many chats) makes
-  chat saves elsewhere wait up to the 10 s limit, then show as not saved.
-- While a protected operation is in this panel's queue, writes queued after it in the same panel
-  wait for it, as with any queued write; its turn holds the lock only for its own short write.
+- During a conversion, chat saves, drafts, renames, branches, deletes and protected writes in
+  every window wait for it, at most 10 s, then fail with "Another window is changing passphrase
+  protection. Try again in a moment." Editors keep what was typed; chats and drafts stay in memory
+  and show as not saved, with Retry.
+- A conversion waits for writes already in flight, at most 10 s; a write that stalls longer (a
+  window frozen mid-write) makes it fail unchanged, and Chrome releases the lock if the window
+  closes.
+- Writes that need no lock (pins, the open-chat pointer, settings, session-only vault entries,
+  vault cleanup) never wait. Waiting happens before the panel queue, so a write waiting for the
+  lock never holds up this panel's other writes.
 - This is the narrow form of the cross-panel lock the storage design dropped for freezing panels.
-  It is kept because without it plaintext can be left on disk with protection on.
+  It is kept because without it data is lost or left readable.
 
 ## Proof
 
-`tests/protect.test.ts`: a protected write waiting for the lock does not hold up this panel's
-draft and chat saves (fails if the lock is taken inside the queue); a remembered save in progress when a conversion starts; a write sealed
-under the old version during a change; a credential removed while a conversion runs; a save
-started while a conversion switches. Removing the lock from the vault write or from `dropKey`
-fails one of them (mutation-checked). `tests/chats-lock.test.ts`: a chat saved in another window
-while chat encryption is turned on ends sealed and current (fails if chat writes skip the lock
-while chats are still plain).
+`tests/chats-lock.test.ts`, deterministic gates on the real modules over fake storage:
+
+- a newer draft saved while the initial conversion's `lock:config` write is held survives, the
+  switch writes no chat record, and a restart reads the newer draft (fails if the conversion
+  rewrites unchanged plain records);
+- a conflict branch held mid-sweep while chat encryption is turned on elsewhere: no chat record is
+  written plain after the switch, and the branch lists as Locked chat when locked (fails if the
+  sweep runs without the lock);
+- a draft write held, then a passphrase set and chat encryption turned on: neither switches while
+  the draft is in flight, it ends sealed, and after a restart a locked `loadDraft` refuses it
+  (fails if chat writes skip the lock without a passphrase);
+- a stray plain record is refused while locked, kept, and sealed after unlock (fails if locked
+  reads trust plain records);
+- a conversion facing a stalled write fails unchanged within its bound, then succeeds.
+
+`tests/protect.test.ts`: a protected write and a draft waiting behind a conversion do not hold up
+this panel's other writes, and both land in the new form; plus the earlier remembered-secret,
+rotation, removal and switch races. Each fix was mutation-checked.
 
 ## Revisit when
 
-A user reports a "Try again in a moment" error in normal use, or panels stall on protected writes.
+A user reports a "Try again in a moment" error in normal use, or panels stall on chat saves.

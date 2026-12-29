@@ -2,8 +2,8 @@ import type { UIMessage } from 'ai'
 import { exclusive, exclusiveWith } from './saves.ts'
 import { allKeys, area, getAll, keysWith } from './store.ts'
 import { currentSecrets, scrub, scrubText } from './redact.ts'
-import { Locked, protectedWrite, refreshLock } from './unlock.ts'
-import { formOf, plainOf } from './protect.ts'
+import { Locked, refreshLock } from './unlock.ts'
+import { formOf, ifIdle, ifNoConversion, inForm, plainOf, withWriteLock } from './protect.ts'
 import type { Unlocked } from './lock.ts'
 
 // Conversations, one key per record (see store.ts): a chat's current messages are an immutable
@@ -20,8 +20,11 @@ import type { Unlocked } from './lock.ts'
 // revision, time and model readable, so listing and resolving work while locked. While locked a
 // chat is listed as "Locked chat", cannot be opened, exported or written (a write throws Locked,
 // so nothing is overwritten with an empty or partial copy), and unsaved work stays in memory.
-// While on, chat writes take the protection lock before this panel's queue, like other protected
-// writes, so they never interleave with a conversion.
+// Every chat writer (save, rename, draft, branch, delete, and the background sweep that resolves
+// conflicts and removes leftovers) holds the protection lock shared, then joins this panel's
+// queue, and only then decides whether to write plain or sealed. A conversion holds the lock
+// exclusive, so no chat write is in flight while it reads and switches, and none can land in the
+// old form after it (protect.ts, F-001).
 export interface ChatSummary {
   id: string
   title: string
@@ -65,27 +68,23 @@ async function stored(form: Form, records: Record<string, unknown>) {
   return out
 }
 // A record as read: plain, opened, or locked / damaged.
-async function readable<T>(form: Form, k: string, v: unknown): Promise<{ value?: T, locked?: boolean, damaged?: boolean }> {
+// With chats sealed, a record found plain (written by an older build, or one that slipped past a
+// conversion) is not trusted while locked: it is reported locked, never shown, and kept as it is.
+// Unlocked it reads normally and the sweep seals it in place.
+async function readable<T>(form: Form, k: string, v: unknown): Promise<{ value?: T, locked?: boolean, damaged?: boolean, plain?: boolean }> {
   if (v === undefined) return {}
+  if ('locked' in form) return { locked: true }
   const key = 'seal' in form && form.seal ? form.key : null
   const p = await plainOf(key, k, v)
-  if (p.ok) return { value: p.value as T }
+  if (p.ok) return { value: p.value as T, plain: !!key && !inForm(k, v, key.version, true) }
   return 'locked' in form ? { locked: true } : { damaged: true }
 }
-// A chat write. While a passphrase is set it runs under the protection lock (taken before the
-// queue), because any conversion may rewrite chat records in one `set` and must not put back a
-// pointer this write just moved. With no passphrase no conversion touches chats, so the queue is
-// enough. A write that decided before a passphrase was set re-checks inside the queue and, if one
-// now is, starts again under the lock.
-const RETRY = Symbol('retry')
+// A chat write: under the protection lock (shared with other writes, never during a conversion),
+// then this panel's queue; the form is read inside, so it is the form at the time of writing.
+// Refused at once while sealed history is locked, before waiting for anything.
 async function chatWrite<T>(fn: (form: Form) => Promise<T>): Promise<T> {
-  const needsLock = async () => !!(await refreshLock()).config
   if ('locked' in (await chatForm())) throw new Locked('Your chat history')
-  if (!(await needsLock())) {
-    const r = await exclusive<T | typeof RETRY>(async () => (await needsLock()) ? RETRY : fn(await chatForm()))
-    if (r !== RETRY) return r as T
-  }
-  return exclusiveWith<T>(protectedWrite, async () => fn(await chatForm()))
+  return exclusiveWith<T>(withWriteLock, async () => fn(await chatForm()))
 }
 
 export class LockedChat extends Error {
@@ -129,8 +128,21 @@ async function resolve(form: Form, id: string, m: Meta, revs: Map<string, Revisi
 
 // Keys a deleted chat left behind (a save that raced the delete, a cleanup that failed) are removed,
 // and superseded revisions resolved. Best-effort: run while listing, retried on the next listing.
-async function sweep(all: string[], metas: Map<string, Meta>, deleted: Set<string>, titles: Map<string, string>) {
+// Reads everything it acts on inside the lock: what the listing saw may be from before a conversion.
+async function sweep() {
   const form = await chatForm()
+  const all = await allKeys()
+  const deleted = new Set(all.filter(k => k.startsWith('deleted:')).map(k => k.slice(8)))
+  const metas = new Map<string, Meta>()
+  for (const [id, v] of await getAll<unknown>('meta:')) {
+    const r = await readable<Meta>(form, meta(id), v)
+    if (r.value) metas.set(id, r.value)
+  }
+  const titles = new Map<string, string>()
+  for (const [id, v] of await getAll<unknown>('title:')) {
+    const r = await readable<string>(form, titleKey(id), v)
+    if (typeof r.value === 'string') titles.set(id, r.value)
+  }
   const leftovers = all.filter(k => {
     const m = /^(?:chat|meta|title|pin|draft):([^:]+)/.exec(k)
     return !!m && deleted.has(m[1]!)
@@ -152,6 +164,25 @@ async function sweep(all: string[], metas: Map<string, Meta>, deleted: Set<strin
     if (revs.size !== revKeys.filter(k => k in got).length) continue
     await resolve(form, id, m, revs, titles.get(id)).catch(() => {})
   }
+}
+
+// Chat records found plain while chats are sealed (an older build, a write from before the shared
+// lock) are sealed in place with the same value. Pointers, titles and drafts are rewritten by other
+// windows, so this runs only while no chat writer or conversion holds the lock anywhere (exclusive,
+// never waiting), and re-reads inside it: it can never put back an older value.
+async function sealStrays() {
+  return ifIdle(async () => {
+    const form = await chatForm()
+    if (!('seal' in form) || !form.seal) return
+    const keys = (await allKeys()).filter(k => /^(chat|meta|title|draft):/.test(k))
+    const got = keys.length ? await area().get(keys) : {}
+    const fix: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(got)) {
+      const r = await readable<unknown>(form, k, v)
+      if (r.plain && r.value !== undefined) fix[k] = await formOf(form.key, k, r.value, true)
+    }
+    if (Object.keys(fix).length) await area().set(fix)
+  })
 }
 
 let sweeping: Promise<void> | null = null
@@ -182,8 +213,11 @@ export async function listChats(): Promise<ChatSummary[]> {
     const renamed = titles.get(id)
     out.push({ id, title: renamed ?? m.title ?? 'New chat', renamed: renamed !== undefined || undefined, pinned: pins.has(id) || undefined, updatedAt: m.updatedAt, model: m.model })
   }
-  // One sweep at a time per panel, queued behind this panel's writes so it never races them.
-  sweeping ??= exclusive(() => sweep(all, metas, deleted, titles)).finally(() => { sweeping = null })
+  // One sweep at a time per panel, queued behind this panel's writes so it never races them. It
+  // writes chat records, so it holds the protection lock like any chat writer; it never waits for
+  // it: while a conversion holds or waits for the lock it is skipped, and the next listing runs it.
+  sweeping ??= ifNoConversion(() => exclusive(() => sweep()))
+    .then(() => sealStrays()).then(() => {}, () => {}).finally(() => { sweeping = null })
   return out.sort((a, b) => b.updatedAt - a.updatedAt)
 }
 
@@ -287,7 +321,9 @@ export async function lastOpen(): Promise<string | null> {
 
 // The tombstone is the deletion: written first, on its own, and honoured by every read from then
 // on. Removing the chat's keys afterwards only frees space; if that fails, the listing retries it.
-export const deleteChat = (id: string) => exclusive(async () => {
+// Under the protection lock like other chat writers: a conversion's switch must not write back a
+// record this removes. Deleting needs no key, so it works while locked.
+export const deleteChat = (id: string) => exclusiveWith(withWriteLock, async () => {
   await area().set({ [tomb(id)]: Date.now() })
   seen.delete(id)
   await area().remove(await chatKeys(id)).catch(() => {})

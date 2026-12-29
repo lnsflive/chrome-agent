@@ -71,7 +71,9 @@ passphrase protection are done, including optional chat-history encryption: Sett
 Passphrase sets, unlocks, locks, changes and removes protection across panels and restarts, and
 Encrypt chat history (off by default) seals every chat record. `src/lib/lock.ts` is the format,
 `src/lib/protect.ts` the one-step conversion (secrets and chats), `src/lib/unlock.ts` the shared
-state, `src/lib/history.ts` the sealed chat path. Verification: `pnpm build`, `pnpm test` 107 pass,
+state, `src/lib/history.ts` the sealed chat path. Chat writers, background maintenance and conversions coordinate through one lock in two modes
+([F-001](storage-and-vault/findings/F-001-protected-write-lock.plan.md)). Verification:
+`pnpm build`, `pnpm test` 112 pass,
 `pnpm e2e` 78 + 39 + 50 + 79 + 40 + 30 pass (`tests/e2e-chats-lock.mjs` is the chat suite). Lock screens
 at 320 and 480 px in both themes are in `.probe/chats-lock/` (gitignored). Next todo:
 `docs-storage-vault`.
@@ -238,9 +240,11 @@ Chat encryption is `chats: true` in `lock:config`, toggled by `setChatEncryption
 under the same key). Revisions, renamed titles and drafts are sealed whole; a pointer keeps `rev`,
 `base`, `updatedAt` and `model` readable and seals its automatic title as `t`. Chat records of
 deleted chats are removed as obsolete. A change carries the setting to the new passphrase;
-removal decrypts chats with everything else. While a passphrase is set chat writes take the
-conversion lock ([F-001](storage-and-vault/findings/F-001-protected-write-lock.plan.md)). While
-locked, `listChats` returns Locked chat rows, `loadChat` and `loadDraft` throw `LockedChat`, every
+removal decrypts chats with everything else. Every chat writer and the background sweep hold the
+protection lock shared and every conversion holds it exclusive, so no chat write is in flight during
+a switch; a conversion rewrites only records whose form changes
+([F-001](storage-and-vault/findings/F-001-protected-write-lock.plan.md)). While
+locked, any chat record (even one found plain) reads as locked: `listChats` returns Locked chat rows, `loadChat` and `loadDraft` throw `LockedChat`, every
 write throws `Locked`; the app shows an Unlock screen in place of the chat, and on unlock retries
 the chat saves refused meanwhile (`retryUnsaved`), never resending to a model.
 
