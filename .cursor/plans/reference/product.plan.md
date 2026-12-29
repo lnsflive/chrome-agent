@@ -98,9 +98,12 @@ approval (`src/lib/vault.ts`, `src/lib/redact.ts`, Settings → Vault).
 
 - Entries are named `[A-Za-z_][A-Za-z0-9_]*`, kind Env (visible, reusable, listed with its value)
   or Secret (write-only: the editor shows a mask and Replace). Session only by default; Remember
-  keeps one in local storage, unencrypted until a passphrase exists. `vault:<id>` metadata and
-  `vaultval:<id>` value are written in one storage call, in one area; a copy in the other area is
-  removed after a move, and the newer copy wins if a failed cleanup leaves one.
+  keeps one in local storage, unencrypted until a passphrase exists. Each save writes an immutable
+  record, `vault:<id>:<rev>` metadata and `vaultval:<id>:<rev>` value in one storage call in one
+  area, then removes only older records, so a delayed cleanup never removes a newer save. The
+  newest complete record is current. A move to session only that cannot remove the remembered
+  record is withdrawn and reported ("still remembered"); if the withdrawal also fails, the row
+  warns that an older copy is on this device. Removal reports a failed cleanup.
 - `vault_keys` returns names, kinds and placeholders only. In `act_in_tab` text, `{{vault:NAME}}`
   is a Secret and must be the whole text; `{{env:NAME}}` can sit inside text; both expand once,
   in trusted extension code, at execution. Missing, duplicate and wrong-kind entries are refused

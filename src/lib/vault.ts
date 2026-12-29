@@ -6,21 +6,24 @@
 //   Secret  write-only. Never shown again after saving, never sent to the model, never returned by
 //           a tool. {{vault:NAME}} must be the whole text typed into a field.
 //
-// Storage, one key per record (store.ts), metadata and value always in the same area:
-//   vault:<id>     { id, name, kind, remember }
-//   vaultval:<id>  the value
+// Storage, one immutable record per save, metadata and value always in the same area:
+//   vault:<id>:<rev>     { id, name, kind, remember, updatedAt }
+//   vaultval:<id>:<rev>  the value
 // Remembered entries live in local storage, the rest in session storage (gone when Chrome closes).
-// An entry counts only when both keys are in the same area, so a half-finished move or removal
-// never shows a stale copy. The panel keeps metadata in memory; values are read from storage only
-// when they are needed (an Env value for its editor, a value at the moment it is typed).
+// A record counts only when both keys are in the same area. The current version of an entry is its
+// newest complete record (updatedAt, then rev), in either area. A save writes a new record and then
+// removes only records older than its own, so a delayed cleanup in one window can never remove a
+// newer save from another. A move to session only is not reported as done while an older
+// remembered record could come back after a restart. Records written before revisions existed
+// (vault:<id>) read as the oldest revision.
 import { ref } from 'vue'
-import { area, getAll, session } from './store.ts'
+import { allKeys, area, getAll, session } from './store.ts'
 import { exclusive } from './saves.ts'
 
 export type VaultKind = 'env' | 'secret'
 // updatedAt changes on every save: an approved action that types an entry is refused if the entry
 // changed after it was approved.
-export interface VaultEntry { id: string, name: string, kind: VaultKind, remember: boolean, updatedAt: number }
+export interface VaultEntry { id: string, name: string, kind: VaultKind, remember: boolean, updatedAt: number, rev: string, lingering?: boolean }
 
 export const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 export const MAX_VALUE = 5000
@@ -34,30 +37,74 @@ export const entries = ref<VaultEntry[]>([])
 // panel covers them, and capped.
 const RETIRED = 'vaultretired'
 const MAX_RETIRED = 50
-const metaKey = (id: string) => `vault:${id}`
-const valueKey = (id: string) => `vaultval:${id}`
+const metaKey = (id: string, rev: string) => rev ? `vault:${id}:${rev}` : `vault:${id}`
+const valueKey = (id: string, rev: string) => rev ? `vaultval:${id}:${rev}` : `vaultval:${id}`
+const newer = (x: Pick<VaultEntry, 'updatedAt' | 'rev'>, y: Pick<VaultEntry, 'updatedAt' | 'rev'>) => x.updatedAt > y.updatedAt || (x.updatedAt === y.updatedAt && x.rev > y.rev)
 const where = (remember: boolean) => remember ? area() : session()
 
 export const placeholder = (e: Pick<VaultEntry, 'name' | 'kind'>) => e.kind === 'secret' ? `{{vault:${e.name}}}` : `{{env:${e.name}}}`
 
-// Both areas, metadata paired with a value in the same area. If an entry is in both (a move whose
-// cleanup failed), the newer write wins and the older copy is dropped on the next change.
-async function readEntries(): Promise<VaultEntry[]> {
-  const found = new Map<string, VaultEntry>()
+// Every complete record in both areas, oldest first per entry.
+interface StoredRecord extends VaultEntry { where: chrome.storage.StorageArea }
+async function readRecords(): Promise<StoredRecord[]> {
+  const out: StoredRecord[] = []
   for (const a of [area(), session()]) {
     const metas = await getAll<VaultEntry>('vault:', a)
     if (!metas.size) continue
-    const values = await a.get([...metas.keys()].map(valueKey))
-    for (const [id, m] of metas) {
-      if (!(valueKey(id) in values) || !m || !NAME.test(m.name)) continue
-      const e: VaultEntry = { id, name: m.name, kind: m.kind === 'env' ? 'env' : 'secret', remember: a === area(), updatedAt: Number(m.updatedAt) || 0 }
-      const other = found.get(id)
-      if (!other || e.updatedAt > other.updatedAt) found.set(id, e)
+    const parsed = [...metas].map(([k, m]) => { const [id = '', rev = ''] = k.split(':'); return { id, rev, m } })
+    const values = await a.get(parsed.map(r => valueKey(r.id, r.rev)))
+    for (const { id, rev, m } of parsed) {
+      if (!(valueKey(id, rev) in values) || !m || !NAME.test(m.name)) continue
+      out.push({ id, rev, name: m.name, kind: m.kind === 'env' ? 'env' : 'secret', remember: a === area(), updatedAt: Number(m.updatedAt) || 0, where: a })
     }
   }
+  return out.sort((x, y) => newer(x, y) ? 1 : newer(y, x) ? -1 : 0)
+}
+
+// The current version of each entry: its newest complete record.
+async function readEntries(): Promise<VaultEntry[]> {
+  const found = new Map<string, VaultEntry>()
+  const records = await readRecords()
+  for (const { where: _, ...r } of records) found.set(r.id, r)
+  // A session-only entry with an older remembered record still on the device (a move whose cleanup
+  // and undo both failed): shown, so it is not mistaken for gone after a restart.
+  for (const e of found.values()) if (!e.remember && records.some(r => r.id === e.id && r.remember)) e.lingering = true
   // Keep the order entries were shown in; new ones sort by name.
   const before = entries.value.map(e => e.id)
   return [...found.values()].sort((x, y) => (before.indexOf(x.id) + 1 || 1e9) - (before.indexOf(y.id) + 1 || 1e9) || x.name.localeCompare(y.name))
+}
+
+const valueOf = async (e: VaultEntry) => {
+  const v = (await where(e.remember).get(valueKey(e.id, e.rev)))[valueKey(e.id, e.rev)]
+  return typeof v === 'string' ? v : undefined
+}
+
+// Remove this entry's records older than `than`, in both areas, read fresh. Records are never
+// rewritten, so removing an older key never touches a newer save. Returns what could not be removed.
+async function removeOlder(id: string, than: Pick<VaultEntry, 'updatedAt' | 'rev'> | null) {
+  const left: StoredRecord[] = []
+  for (const a of [area(), session()]) {
+    const keys = (await allKeys(a)).filter(k => k.startsWith(`vault:${id}`) || k.startsWith(`vaultval:${id}`))
+    const revs = new Map<string, number>()
+    const metas = await a.get(keys.filter(k => k.startsWith('vault:')))
+    for (const k of keys) {
+      const rev = k.split(':')[2] ?? ''
+      const m = metas[metaKey(id, rev)] as VaultEntry | undefined
+      revs.set(rev, m ? Number(m.updatedAt) || 0 : -1)
+    }
+    for (const [rev, updatedAt] of revs) {
+      // A value without metadata is a leftover (every save writes both keys in one call): always
+      // removable. A complete record goes only when it is older than this save.
+      if (than && updatedAt >= 0 && !newer(than, { updatedAt, rev })) continue
+      const rec = { id, rev, updatedAt, name: '', kind: 'secret' as const, remember: a === area(), where: a }
+      // Metadata first, so the record stops counting at once; then the value.
+      if (updatedAt >= 0) {
+        try { await a.remove(metaKey(id, rev)) } catch { left.push(rec); continue }
+      }
+      try { await a.remove(valueKey(id, rev)) } catch { left.push({ ...rec, updatedAt: -1 }) }
+    }
+  }
+  return left
 }
 
 export async function loadVault() {
@@ -83,9 +130,10 @@ export function validate(e: { id?: string, name: string, kind: VaultKind, value?
 }
 
 // Add or change an entry. `value` undefined keeps the stored value (a secret's metadata edit).
-// Written value first, then metadata, in the target area; only then is a copy in the other area
-// removed. A failure leaves the old entry as it was (a new value written in the same area is
-// restored), never a name pointing at a missing or wrong value.
+// The new record (value and metadata in one set call, which Chrome applies whole) goes into the
+// target area, then older records are removed. Moving to session only must also remove every older
+// remembered record; if one cannot be removed, the new record is withdrawn and the save fails, so
+// it never looks done while a remembered copy could return after a restart.
 export function saveEntry(input: { id?: string, name: string, kind: VaultKind, remember: boolean, value?: string }) {
   return exclusive(async () => {
     const current = await readEntries()
@@ -95,45 +143,48 @@ export function saveEntry(input: { id?: string, name: string, kind: VaultKind, r
     if (invalid) throw new Error(invalid)
     if (old && old.kind !== input.kind) throw new Error('An entry keeps its kind. Remove it and add a new one instead.')
     const id = old?.id ?? crypto.randomUUID()
-    const into = where(input.remember)
     let value = input.value
     if (value === undefined) {
-      const from = where(old!.remember)
-      value = (await from.get(valueKey(id)))[valueKey(id)] as string | undefined
-      if (typeof value !== 'string') throw new Error('The stored value is missing. Replace it with a new one.')
+      value = await valueOf(old!)
+      if (value === undefined) throw new Error('The stored value is missing. Replace it with a new one.')
     }
-    const meta: VaultEntry = { id, name: input.name, kind: input.kind, remember: input.remember, updatedAt: Math.max(Date.now(), (old?.updatedAt ?? 0) + 1) }
+    const updatedAt = Math.max(Date.now(), (old?.updatedAt ?? 0) + 1)
+    const rev = `${updatedAt.toString(36)}${crypto.randomUUID().slice(0, 8)}`
+    const meta: VaultEntry = { id, name: input.name, kind: input.kind, remember: input.remember, updatedAt, rev }
     if (old?.kind === 'secret' && input.value !== undefined) await retire(old)
-    // Value and metadata in one set call, which chrome.storage applies whole: two windows saving the
-    // same entry at once leave one save's name and value, never one's name with the other's value.
+    const into = where(input.remember)
     try {
-      await into.set({ [valueKey(id)]: value, [metaKey(id)]: meta })
+      await into.set({ [valueKey(id, rev)]: value, [metaKey(id, rev)]: meta })
     } catch (e) {
       await loadVault().catch(() => {})
       throw e
     }
-    // The copy in the other area: the moved-from one, or a stale one an earlier failed cleanup left.
-    await where(!input.remember).remove([metaKey(id), valueKey(id)]).catch(() => {})
+    const left = await removeOlder(id, meta)
+    if (!input.remember && left.some(r => r.remember)) {
+      await into.remove([metaKey(id, rev), valueKey(id, rev)]).catch(() => {})
+      await loadVault().catch(() => {})
+      throw new Error(`${input.name} could not be removed from this device, so it is still remembered. Nothing changed. Try again.`)
+    }
     await loadVault()
     return meta
   })
 }
 
-// Metadata first, so the name stops resolving at once; the value after. A leftover value nothing
-// points at is never listed or used.
+// Every record goes, remembered ones first: if one cannot be removed, the entry is not reported as
+// removed (and the session copy, if any, stays the current one rather than an older remembered one).
 export function removeEntry(id: string) {
   return exclusive(async () => {
-    const old = (await readEntries()).find(e => e.id === id)
-    if (old?.kind === 'secret') await retire(old)
-    for (const a of [area(), session()]) await a.remove(metaKey(id))
-    for (const a of [area(), session()]) await a.remove(valueKey(id)).catch(() => {})
+    const records = (await readRecords()).filter(r => r.id === id)
+    for (const r of records) if (r.kind === 'secret') await retire(r)
+    const left = await removeOlder(id, null)
     await loadVault()
+    if (left.some(r => r.updatedAt >= 0)) throw new Error('The entry could not be removed completely. Try again.')
   })
 }
 
 async function retire(e: VaultEntry) {
-  const v = (await where(e.remember).get(valueKey(e.id)))[valueKey(e.id)]
-  if (typeof v !== 'string' || !v) return
+  const v = await valueOf(e)
+  if (!v) return
   const list = ((await session().get(RETIRED))[RETIRED] as string[] | undefined) ?? []
   if (!list.includes(v)) await session().set({ [RETIRED]: [...list, v].slice(-MAX_RETIRED) }).catch(() => {})
 }
@@ -142,7 +193,7 @@ async function retire(e: VaultEntry) {
 export async function envValue(id: string) {
   const e = (await readEntries()).find(x => x.id === id)
   if (!e || e.kind !== 'env') return undefined
-  return (await where(e.remember).get(valueKey(id)))[valueKey(id)] as string | undefined
+  return valueOf(e)
 }
 
 // The current value of an entry by name, read from storage at the moment it is needed, so a value
@@ -157,19 +208,20 @@ export async function resolveEntry(name: string): Promise<{ entry: VaultEntry, v
   if (all.length > 1) throw new AmbiguousEntry(`There are two vault entries named ${name}. Nothing was done. Rename or remove one in Settings → Vault.`)
   const e = all[0]
   if (!e) return null
-  const value = (await where(e.remember).get(valueKey(e.id)))[valueKey(e.id)]
-  return typeof value === 'string' ? { entry: e, value } : null
+  const value = await valueOf(e)
+  return value !== undefined ? { entry: e, value } : null
 }
 
 // Every secret value, for redaction: anything that reaches the model, the screen or storage is
 // scrubbed of these. Read fresh each time, so a replaced or removed secret is still covered for
 // the call that is filtering (callers keep the values they filtered against).
+// Every stored secret value counts, including older records a failed cleanup left behind.
 export async function secretValues(): Promise<string[]> {
   const out: string[] = [...(((await session().get(RETIRED))[RETIRED] as string[] | undefined) ?? [])]
-  for (const e of await readEntries()) {
-    if (e.kind !== 'secret') continue
-    const v = (await where(e.remember).get(valueKey(e.id)))[valueKey(e.id)]
-    if (typeof v === 'string' && v.length) out.push(v)
+  for (const r of await readRecords()) {
+    if (r.kind !== 'secret') continue
+    const v = (await r.where.get(valueKey(r.id, r.rev)))[valueKey(r.id, r.rev)]
+    if (typeof v === 'string' && v.length && !out.includes(v)) out.push(v)
   }
   return out
 }

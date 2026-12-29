@@ -9,16 +9,23 @@ let fake: ReturnType<typeof installFakeChrome>
 beforeEach(() => { fake = installFakeChrome() })
 
 const SECRET = 'synthetic-secret-7Q2'
+// Entry ids that have a complete record (metadata and value of one revision) in an area, and how
+// many vault keys the area holds in total.
 const keysIn = (a: 'local' | 'session') => Object.keys(fake.stores[a]!).filter(k => /^vault(val)?:/.test(k)).sort()
+const recordsIn = (a: 'local' | 'session', id: string) => keysIn(a).filter(k => k.startsWith(`vault:${id}:`)).filter(k => k.replace(/^vault:/, 'vaultval:') in fake.stores[a]!).length
+const pair = (id: string) => [`vault:${id}`, `vaultval:${id}`]
+const only = (a: 'local' | 'session', id: string) => assert.deepEqual(keysIn(a).map(k => k.replace(/:[^:]+$/, '')), pair(id), `${a} holds exactly one record of ${id}`)
+// A browser restart: session storage is cleared and a new panel reads what is left.
+const restart = async () => { fake.stores.session = {}; return panel() }
 const settle = async (until: () => boolean) => { for (let i = 0; i < 50 && !until(); i++) await new Promise(r => setTimeout(r, 0)) }
 
 test('a new entry is session-only by default and remembered ones go to local storage only', async () => {
   const p = await panel()
   const s = await p.vault.saveEntry({ name: 'LOGIN_PASSWORD', kind: 'secret', remember: false, value: SECRET })
-  assert.deepEqual(keysIn('session'), [`vault:${s.id}`, `vaultval:${s.id}`])
+  only('session', s.id)
   assert.deepEqual(keysIn('local'), [])
   const e = await p.vault.saveEntry({ name: 'BASE_URL', kind: 'env', remember: true, value: ' https://example.test ' })
-  assert.deepEqual(keysIn('local'), [`vault:${e.id}`, `vaultval:${e.id}`])
+  only('local', e.id)
   assert.equal(await p.vault.envValue(e.id), ' https://example.test ', 'whitespace is kept')
   assert.equal(await p.vault.envValue(s.id), undefined, 'a secret is never read back for the UI')
 })
@@ -43,7 +50,7 @@ test('moving between session and remembered leaves exactly one copy', async () =
   const s = await p.vault.saveEntry({ name: 'KEY', kind: 'secret', remember: false, value: SECRET })
   await p.vault.saveEntry({ id: s.id, name: 'KEY', kind: 'secret', remember: true })
   assert.deepEqual(keysIn('session'), [])
-  assert.deepEqual(keysIn('local'), [`vault:${s.id}`, `vaultval:${s.id}`])
+  only('local', s.id)
   assert.equal((await p.vault.resolveEntry('KEY'))?.value, SECRET, 'metadata-only save keeps the value')
   await p.vault.saveEntry({ id: s.id, name: 'KEY', kind: 'secret', remember: false })
   assert.deepEqual(keysIn('local'), [])
@@ -74,7 +81,7 @@ test('a failed move keeps the entry where it was, with no copy in the target are
   fake.fail('local', 'set', /^vault:/)
   await assert.rejects(p.vault.saveEntry({ id: s.id, name: 'KEY', kind: 'secret', remember: true }))
   assert.deepEqual(keysIn('local'), [])
-  assert.deepEqual(keysIn('session'), [`vault:${s.id}`, `vaultval:${s.id}`])
+  only('session', s.id)
 })
 
 test('a new entry that fails to save leaves nothing behind', async () => {
@@ -90,6 +97,7 @@ test('removal stops the name resolving at once, even if the value cleanup fails'
   const s = await p.vault.saveEntry({ name: 'KEY', kind: 'secret', remember: true, value: SECRET })
   fake.fail('local', 'remove', /^vaultval:/, Infinity)
   await p.vault.removeEntry(s.id)
+  fake.clear()
   assert.equal(await p.vault.resolveEntry('KEY'), null)
   assert.deepEqual(p.vault.entries.value, [])
   assert.equal((await p.vault.envValue(s.id)), undefined)
@@ -204,8 +212,8 @@ test('resolving: by kind, once, and refusals name the entry, never its value', a
 // --- Moves, concurrency and lifecycle --------------------------------------------------------------
 
 const where_ = (id: string) => ({
-  local: ['vault:', 'vaultval:'].map(p => `${p}${id}` in fake.stores.local!),
-  session: ['vault:', 'vaultval:'].map(p => `${p}${id}` in fake.stores.session!)
+  local: [recordsIn('local', id) === 1, recordsIn('local', id) === 1],
+  session: [recordsIn('session', id) === 1, recordsIn('session', id) === 1]
 })
 
 for (const [from, to] of [[false, true], [true, false]] as const) {
@@ -222,15 +230,18 @@ for (const [from, to] of [[false, true], [true, false]] as const) {
     assert.equal((await p.vault.resolveEntry('KEY'))?.value, SECRET)
   })
 
-  test(`move ${name}: a failed cleanup of the old copy still resolves to the moved entry, and the next save clears it`, async () => {
+  if (to) test(`move ${name}: a failed cleanup of the old session copy still resolves to the moved entry, and the next save clears it`, async () => {
     const p = await panel()
     const s = await p.vault.saveEntry({ name: 'KEY', kind: 'secret', remember: from, value: SECRET })
-    fake.fail(from ? 'local' : 'session', 'remove', /^vault/, Infinity)
+    fake.fail('session', 'remove', /^vault/, Infinity)
     const moved = await p.vault.saveEntry({ id: s.id, name: 'MOVED', kind: 'secret', remember: to })
-    assert.equal(p.vault.entries.value.find(e => e.id === s.id)?.remember, to, 'the newer copy wins')
+    assert.equal(p.vault.entries.value.find(e => e.id === s.id)?.remember, true, 'the newer copy wins')
     assert.equal((await p.vault.resolveEntry('MOVED'))?.entry.updatedAt, moved.updatedAt)
     assert.equal(await p.vault.resolveEntry('KEY'), null, 'the stale name does not resolve')
     fake.clear()
+    await p.vault.saveEntry({ id: s.id, name: 'MOVED', kind: 'secret', remember: to })
+    assert.equal(recordsIn('session', s.id), 0, 'the next save clears the stale copy')
+    assert.equal(recordsIn('local', s.id), 1)
   })
 
   test(`move ${name}: a failed write in the target area leaves the entry where it was`, async () => {
@@ -244,6 +255,106 @@ for (const [from, to] of [[false, true], [true, false]] as const) {
     assert.equal((await p.vault.resolveEntry('KEY'))?.value, SECRET)
   })
 }
+
+test('remembered → session with a failed local cleanup is refused, and a restart brings back the remembered entry as it was', async () => {
+  const p = await panel()
+  const s = await p.vault.saveEntry({ name: 'KEY', kind: 'secret', remember: true, value: SECRET })
+  fake.fail('local', 'remove', /^vault/, Infinity)
+  await assert.rejects(p.vault.saveEntry({ id: s.id, name: 'KEY', kind: 'secret', remember: false }), /still remembered/)
+  assert.equal(p.vault.entries.value.find(e => e.id === s.id)?.remember, true, 'still listed as remembered, not session only')
+  assert.equal(recordsIn('session', s.id), 0, 'the session copy is withdrawn')
+  fake.clear()
+  const after = await restart()
+  await after.vault.loadVault()
+  assert.deepEqual(after.vault.entries.value.map(e => [e.name, e.remember]), [['KEY', true]], 'after a restart: the one remembered entry, as the user was told')
+  // Retried once cleanup works: session only, and a restart leaves nothing.
+  await after.vault.saveEntry({ id: s.id, name: 'KEY', kind: 'secret', remember: false })
+  assert.equal(recordsIn('local', s.id), 0)
+  const later = await restart()
+  await later.vault.loadVault()
+  assert.deepEqual(later.vault.entries.value, [], 'nothing reactivates after the restart')
+  assert.deepEqual(keysIn('local'), [])
+})
+
+test('remembered → session when both the cleanup and the undo fail: listed with the warning, and the older remembered copy is what a restart shows', async () => {
+  const p = await panel()
+  const s = await p.vault.saveEntry({ name: 'KEY', kind: 'env', remember: true, value: 'old' })
+  fake.fail('local', 'remove', /^vault/, Infinity)
+  fake.fail('session', 'remove', /^vault/, Infinity)
+  await assert.rejects(p.vault.saveEntry({ id: s.id, name: 'KEY', kind: 'env', remember: false, value: 'new' }), /still remembered/)
+  const e = p.vault.entries.value.find(x => x.id === s.id)!
+  assert.ok(e.lingering && !e.remember, 'shown as session only with an older copy on this device')
+  fake.clear()
+  const after = await restart()
+  await after.vault.loadVault()
+  assert.equal(await after.vault.envValue(s.id), 'old', 'the restart shows the older remembered copy, which the list warned about')
+})
+
+test('opposite moves in two panels: a held cleanup from the older move never removes the newer save', async () => {
+  const a = await panel(), b = await panel()
+  const s = await a.vault.saveEntry({ name: 'KEY', kind: 'secret', remember: true, value: SECRET })
+  await b.vault.loadVault()
+  // A moves to session; its cleanup of the local record is held.
+  const gate = fake.hold('local', 'remove', /^vault/)
+  const moveA = a.vault.saveEntry({ id: s.id, name: 'KEY', kind: 'secret', remember: false })
+  await gate.reached
+  // B saves it back to local meanwhile.
+  await b.vault.loadVault()
+  const saveB = await b.vault.saveEntry({ id: s.id, name: 'KEY', kind: 'secret', remember: true })
+  gate.open()
+  await moveA.catch(() => {})
+  for (const p of [a, b]) await p.vault.loadVault()
+  const e = b.vault.entries.value.find(x => x.id === s.id)
+  assert.ok(e, 'the entry still exists')
+  assert.equal(e!.rev, saveB.rev, 'the newest save is the current one')
+  assert.equal(e!.remember, true)
+  assert.equal((await b.vault.resolveEntry('KEY'))?.value, SECRET)
+  assert.equal(recordsIn('local', s.id), 1, 'B\'s record is intact')
+  const after = await restart()
+  await after.vault.loadVault()
+  assert.equal((await after.vault.resolveEntry('KEY'))?.value, SECRET, 'and it survives a restart')
+})
+
+test('opposite moves in two panels, the other way: B moves to session while A\'s move to local is cleaning up', async () => {
+  const a = await panel(), b = await panel()
+  const s = await a.vault.saveEntry({ name: 'KEY', kind: 'env', remember: false, value: 'v' })
+  const gate = fake.hold('session', 'remove', /^vault/)
+  const moveA = a.vault.saveEntry({ id: s.id, name: 'KEY', kind: 'env', remember: true })
+  await gate.reached
+  await b.vault.loadVault()
+  const saveB = await b.vault.saveEntry({ id: s.id, name: 'KEY', kind: 'env', remember: false })
+  gate.open()
+  await moveA
+  await b.vault.loadVault()
+  const e = b.vault.entries.value.find(x => x.id === s.id)
+  assert.ok(e && e.rev === saveB.rev && !e.remember, JSON.stringify(e))
+  assert.equal(await b.vault.envValue(s.id), 'v')
+  assert.equal(recordsIn('local', s.id), 0, 'no remembered copy is left to reactivate')
+})
+
+test('a removal with a failed cleanup is reported, and nothing older comes back after a restart', async () => {
+  const p = await panel()
+  const s = await p.vault.saveEntry({ name: 'KEY', kind: 'secret', remember: true, value: SECRET })
+  fake.fail('local', 'remove', /^vault:/, Infinity)
+  await assert.rejects(p.vault.removeEntry(s.id), /could not be removed/)
+  fake.clear()
+  await p.vault.removeEntry(s.id)
+  const after = await restart()
+  await after.vault.loadVault()
+  assert.deepEqual(after.vault.entries.value, [])
+  assert.deepEqual(keysIn('local'), [])
+})
+
+test('records written before revisions (vault:<id>) still load, and the next save replaces them', async () => {
+  fake.stores.local!['vault:old1'] = { id: 'old1', name: 'LEGACY', kind: 'env', remember: true, updatedAt: 1 }
+  fake.stores.local!['vaultval:old1'] = 'legacy-value'
+  const p = await panel()
+  await p.vault.loadVault()
+  assert.equal(await p.vault.envValue('old1'), 'legacy-value')
+  await p.vault.saveEntry({ id: 'old1', name: 'LEGACY', kind: 'env', remember: true })
+  assert.ok(!('vault:old1' in fake.stores.local!) && !('vaultval:old1' in fake.stores.local!), 'the unversioned record is removed')
+  assert.equal(await p.vault.envValue('old1'), 'legacy-value')
+})
 
 test('the same name added in two panels at once is never typed, and both show as duplicates', async () => {
   const a = await panel(), b = await panel()

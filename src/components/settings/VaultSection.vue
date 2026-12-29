@@ -20,7 +20,7 @@ watch(entries, async list => {
   envShown.value = next
 }, { immediate: true, deep: true })
 const detail = (e: VaultEntry) => {
-  const kept = e.remember ? 'Remembered' : 'Session'
+  const kept = e.remember ? 'Remembered' : e.lingering ? 'Session, an older copy is still on this device: save again' : 'Session'
   if (duplicates().has(e.name)) return `Duplicate name: rename or remove one · ${e.kind === 'env' ? 'Env' : 'Secret'} · ${kept}`
   return e.kind === 'env' ? `Env · ${kept} · ${envShown.value[e.id] ?? ''}` : `Secret · ${kept} · ••••••••`
 }

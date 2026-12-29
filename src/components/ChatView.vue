@@ -223,6 +223,11 @@ function toolLabel(part: ToolPart) {
     if (part.state === 'output-denied') [label, icon] = ['Declined MCP tool', 'i-lucide-ban']
     return { label, icon, suffix: input?.name ? `${(input as { server?: string }).server} · ${input.name}` : undefined }
   }
+  // A refused or failed tool says so, instead of its success label ("Took screenshot").
+  if (part.state === 'output-error') {
+    if (name === 'screenshot_tab') [label, icon] = ['Screenshot not taken', 'i-lucide-camera-off']
+    else label = `${label} failed`
+  }
   const suffix = output?.title ?? (input?.tabId ? `tab ${input.tabId}` : undefined)
   return { label, icon, suffix }
 }

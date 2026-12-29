@@ -69,8 +69,9 @@ the bottom of the chat sidebar. Users can recover from save failures and choose 
 2026-12-29 on `main`, committed locally, not pushed. Storage, Settings and the portable vault are
 done: Env and Secret entries, the Vault screens, `vault_keys`, placeholder filling, and redaction
 of tool results, provider traffic, the live chat, history and exports, with screenshots withheld
-from documents a Secret was typed into. Verification: `pnpm build`, `pnpm test` 63 pass, `pnpm e2e`
-78 + 39 + 50 + 73 pass (`tests/e2e-vault.mjs` is the vault suite). Next todo: `lock-crypto`.
+from documents a Secret was typed into. Verification: `pnpm build`, `pnpm test` 68 pass, `pnpm e2e`
+78 + 39 + 50 + 78 pass (`tests/e2e-vault.mjs` is the vault suite). Cross-area moves use
+immutable revision records. Next todo: `lock-crypto`.
 
 Read the [product baseline](reference/product.plan.md), [storage design and results](storage-and-vault/storage.plan.md),
 [Settings design and wireframes](storage-and-vault/settings.plan.md) and
@@ -131,8 +132,14 @@ section component and a case in `tests/e2e-settings.mjs`.
   value into the isolated script and apply it there. Never inject the vault or the unlock key.
   Invalidate stale approvals after entry changes and require a fresh action. The approval time
   is the first time the action was let through: the SDK's recheck after Run keeps it.
-- Value and metadata are written in one `set` call, so two windows saving the same entry leave one
-  save whole. Addresses that held a secret reach the model as a page reference that trusted code
+- Every save is an immutable record (`vault:<id>:<rev>`, `vaultval:<id>:<rev>`), value and
+  metadata in one `set` call. Cleanup removes only records older than the save that runs it, so
+  concurrent or opposite moves never delete a newer save, and two windows saving at once leave
+  one save whole. A move to session only is withdrawn and reported while a remembered record
+  remains; removal reports a failed cleanup. Unversioned `vault:<id>` records read as the oldest.
+- Migration for the lock must cover every persistent record: each remembered revision, including
+  older ones an interrupted move or failed cleanup left, orphan values without metadata, and the
+  unversioned layout. Session records and `vaultretired` never reach local storage. Addresses that held a secret reach the model as a page reference that trusted code
   maps back to the exact address; the model never sees the original.
 
 ## Approval and disclosure

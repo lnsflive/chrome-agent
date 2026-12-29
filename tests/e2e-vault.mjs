@@ -98,10 +98,13 @@ const placement = name => sw.evaluate(async n => {
   const meta = [...Object.values(l), ...Object.values(s)].find(v => v?.name === n && v?.id)
   if (!meta) return null
   const id = meta.id
-  return { id, local: { meta: `vault:${id}` in l, value: `vaultval:${id}` in l }, session: { meta: `vault:${id}` in s, value: `vaultval:${id}` in s } }
+  // Complete records (metadata and value of one revision) of this entry in an area.
+  const recs = o => Object.keys(o).filter(k => k.startsWith(`vault:${id}:`) && k.replace(/^vault:/, 'vaultval:') in o).length
+  const loose = o => Object.keys(o).filter(k => k.startsWith(`vault:${id}`) || k.startsWith(`vaultval:${id}`)).length
+  return { id, local: { meta: recs(l) === 1, value: loose(l) === 2, keys: loose(l) }, session: { meta: recs(s) === 1, value: loose(s) === 2, keys: loose(s) } }
 }, name)
 const has = (p, area) => p[area].meta && p[area].value
-const none = (p, area) => !p[area].meta && !p[area].value
+const none = (p, area) => p[area].keys === 0
 // Make the panel's next removal of vault keys in one storage area fail, as a cleanup can.
 const failNextRemove = which => panel.evaluate(w => {
   const a = chrome.storage[w], orig = a.remove.bind(a)
@@ -230,13 +233,36 @@ try {
   await setRemember('LOGIN_PASSWORD', true)
   p = await placement('LOGIN_PASSWORD')
   check('move session → remembered with a failed cleanup: the remembered copy is listed, a stale session copy is left', has(p, 'local') && has(p, 'session') && /Remembered/.test(await rowText('LOGIN_PASSWORD')) && (await panel.locator('[data-settings-row^="vault:"]').count()) === 3, JSON.stringify(p))
-  await failNextRemove('local')
-  await setRemember('LOGIN_PASSWORD', false)
-  p = await placement('LOGIN_PASSWORD')
-  check('move remembered → session with a failed cleanup: the session copy is listed, a stale local copy is left', has(p, 'session') && has(p, 'local') && /Session/.test(await rowText('LOGIN_PASSWORD')) && (await panel.locator('[data-settings-row^="vault:"]').count()) === 3, JSON.stringify(p))
   await setRemember('LOGIN_PASSWORD', true)
   p = await placement('LOGIN_PASSWORD')
-  check('the next save clears the stale copy: one copy, remembered', has(p, 'local') && none(p, 'session') && await others(), JSON.stringify(p))
+  check('the next save clears the stale session copy: one copy, remembered', has(p, 'local') && none(p, 'session') && await others(), JSON.stringify(p))
+  // Remembered → session with a failed local cleanup is refused: the editor says so, the entry stays
+  // remembered, and after a restart (session storage cleared, panel reloaded) it is the same entry.
+  await failNextRemove('local')
+  await panel.getByRole('button', { name: 'Edit LOGIN_PASSWORD' }).click()
+  await panel.getByRole('switch', { name: 'Remember on this device' }).click()
+  await panel.getByRole('button', { name: 'Save', exact: true }).click()
+  const refusedMove = await until('move error', async () => /still remembered/.test(await panel.locator('[data-editor-error]').innerText()), 5000).then(() => true, () => false)
+  await shot(panel, '14-vault-move-refused')
+  await panel.getByRole('button', { name: 'Cancel' }).click()
+  await panel.locator('[data-settings-screen="vault"]').waitFor()
+  p = await placement('LOGIN_PASSWORD')
+  check('remembered → session with a failed cleanup: refused with an explanation, still one remembered copy and no session copy', refusedMove && has(p, 'local') && none(p, 'session') && /Remembered/.test(await rowText('LOGIN_PASSWORD')), JSON.stringify(p))
+  const sessionBefore = await sw.evaluate(async () => { const all = await chrome.storage.session.get(null); await chrome.storage.session.clear(); return all })
+  await panel.reload()
+  await openSettings(panel, 'vault')
+  check('after a restart: the entry is the remembered one it was reported as', /Remembered/.test(await rowText('LOGIN_PASSWORD')) && (await panel.locator('[data-settings-row^="vault:"]').count()) === 2)
+  await sw.evaluate(async all => chrome.storage.session.set(all), sessionBefore)
+  await panel.reload()
+  await openSettings(panel, 'vault')
+  await until('session entries back', async () => (await panel.locator('[data-settings-row^="vault:"]').count()) === 3, 5000)
+  // Retried with cleanup working: session only, and nothing remembered is left to come back.
+  await setRemember('LOGIN_PASSWORD', false)
+  p = await placement('LOGIN_PASSWORD')
+  check('remembered → session retried: session copy only, nothing left in local', has(p, 'session') && none(p, 'local'), JSON.stringify(p))
+  await setRemember('LOGIN_PASSWORD', true)
+  p = await placement('LOGIN_PASSWORD')
+  check('back to remembered: one copy', has(p, 'local') && none(p, 'session') && await others(), JSON.stringify(p))
   await panel.getByRole('button', { name: 'Edit LOGIN_PASSWORD' }).click()
   await panel.getByPlaceholder('LOGIN_PASSWORD').fill('SIGNIN_PASSWORD')
   check('edit: renaming warns that old placeholders stop working', /Placeholders that use LOGIN_PASSWORD stop working/.test(await panel.locator('[data-vault-rename]').innerText()))
@@ -395,6 +421,7 @@ try {
   n = await ask('Screenshot this page')
   text = await reply(n)
   check('screenshot refused: no image reaches the provider', !imageIn(sent))
+  check('screenshot refused: the tool summary says it was not taken', (await panel.locator('article').last().getByText('Screenshot not taken').count()) > 0 && !(await panel.locator('article').last().getByText('Took screenshot').count()))
   check('screenshot: withheld while the page may show a secret, with a safe explanation', /not taken/.test(text) && !text.includes(MARKER), text.slice(0, 160))
   // A revealed password: fill it again first (the refusal checks above cleared it), confirm the
   // field holds the marker, then let the page show it as text.
@@ -419,6 +446,7 @@ try {
   n = await ask('Screenshot this page')
   text = await reply(n)
   check('control: a page with nothing from the vault is captured and its image sent', !/not taken/.test(text) && imageIn(sent), text.slice(0, 120))
+  check('control: its summary says Took screenshot', (await panel.locator('article').last().getByText('Took screenshot').count()) > 0)
   await pageC.close()
 
   // The user pasting the secret into the chat by mistake.
@@ -491,8 +519,9 @@ try {
   await pageA.locator('#pw').fill('')
   const bump = name => sw.evaluate(async n => {
     for (const a of [chrome.storage.local, chrome.storage.session]) {
-      const meta = Object.values(await a.get(null)).find(v => v?.name === n && v?.id)
-      if (meta) await a.set({ [`vault:${meta.id}`]: { ...meta, updatedAt: Date.now() + 1000 } })
+      const all = await a.get(null)
+      const key = Object.keys(all).find(k => k.startsWith('vault:') && all[k]?.name === n)
+      if (key) await a.set({ [key]: { ...all[key], updatedAt: Date.now() + 1000 } })
     }
   }, name)
   // Changed in another window after the card showed: Run is refused before anything is typed.
@@ -513,7 +542,7 @@ try {
     for (const a of [chrome.storage.local, chrome.storage.session]) {
       const all = await a.get(null)
       const id = Object.values(all).find(v => v?.name === 'LOGIN_PASSWORD')?.id
-      if (id) await a.remove([`vault:${id}`, `vaultval:${id}`])
+      if (id) await a.remove(Object.keys(all).filter(k => k.startsWith(`vault:${id}`) || k.startsWith(`vaultval:${id}`)))
     }
   })
   const offAfterRemoval = await until('Run disabled', async () => await card().getByRole('button', { name: 'Run' }).isDisabled(), 5000).then(() => true, () => false)

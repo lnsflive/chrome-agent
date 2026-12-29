@@ -55,10 +55,14 @@ async function save() {
   try {
     const sendsValue = !existing || existing.kind === 'env' || replacing.value
     let saved: VaultEntry | undefined
+    let reason = ''
     const ok = await track(saveId, { kind: 'settings', label: `Vault entry ${name.value}`, editor: true }, async () => {
-      saved = await saveEntry({ id: existing?.id, name: name.value, kind: kind.value, remember: remember.value, value: sendsValue ? secretText.value : undefined })
+      try {
+        saved = await saveEntry({ id: existing?.id, name: name.value, kind: kind.value, remember: remember.value, value: sendsValue ? secretText.value : undefined })
+      } catch (e) { reason = (e as Error).message; throw e }
     })
-    if (!ok || !saved) { error.value = 'Not saved. What you entered is still here: try Save again.'; return }
+    // A refusal the store explains (still remembered, removed elsewhere) is shown as it is.
+    if (!ok || !saved) { error.value = /still remembered|removed in another window|keeps its kind|missing/.test(reason) ? reason : 'Not saved. What you entered is still here: try Save again.'; return }
     secretText.value = ''
     emit('done', saved.id)
   } catch (e) {
