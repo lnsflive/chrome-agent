@@ -55,6 +55,11 @@ never read-modify-write the same key. `src/lib/store.ts` holds the layout and mi
 - **Editors own their retries.** A provider or MCP editor stays open after a failed save, and its
   Save is the retry; the banner does not replay the older edit. Leaving the editor drops the notice.
   Custom instructions are edited as a local draft so a failed save never empties the box.
+- **Settings reloads queue behind the panel's writes.** A storage change from this panel or
+  another reloads settings through the same per-panel queue. Run outside it, a reload could read
+  storage halfway through a save (key written, item not yet) and the next save, which writes the
+  difference against memory, would delete the item it never saw. Saving copies settings as JSON:
+  items kept from the reactive list are proxies that `structuredClone` rejects.
 - **Migration is idempotent.** Legacy records map to fixed keys, the copy never overwrites an
   existing key, legacy keys are removed after the copy, and the marker is written last, so an
   interrupted or failed cleanup is redone on the next start and concurrent starts agree. Automatic

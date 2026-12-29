@@ -69,8 +69,8 @@ the bottom of the chat sidebar. Users can recover from save failures and choose 
 2026-12-23 on `main`, committed locally, not pushed. Storage and Settings are done. Settings opens
 from the sidebar footer onto an index (Providers, MCP servers, Permissions, Instructions) with
 section screens and editors; Vault and Passphrase rows arrive with their screens. Verification:
-`pnpm build`, `pnpm test` 33 pass, `pnpm e2e` 78 + 39 + 44 pass (`tests/e2e-settings.mjs` is the
-Settings suite). Next todo: `vault-store`.
+`pnpm build`, `pnpm test` 34 pass, `pnpm e2e` 78 + 39 + 50 pass (`tests/e2e-settings.mjs` is the
+Settings suite). A save returns focus to the saved record's row. Next todo: `vault-store`.
 
 Read the [product baseline](reference/product.plan.md), [storage design and results](storage-and-vault/storage.plan.md),
 [Settings design and wireframes](storage-and-vault/settings.plan.md) and

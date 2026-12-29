@@ -7,7 +7,8 @@ import { forget, track } from '../../lib/saves'
 // keeps it open with what was typed, and the editor's own Save is the retry (the banner lists the
 // failure but never replays this edit later).
 const props = defineProps<{ provider?: Provider, preset?: { name: string, baseUrl: string } }>()
-const emit = defineEmits<{ done: [], cancel: [] }>()
+// done carries the saved record's id (a save stores it under a new one), or nothing after removal.
+const emit = defineEmits<{ done: [id?: string], cancel: [] }>()
 const toast = useToast()
 
 const initial = props.provider
@@ -56,7 +57,7 @@ async function save() {
     })
     if (!ok || !saved) return
     const done = saved
-    emit('done')
+    emit('done', done.id)
     await loadModels(done, true).catch(e => {
       if ((e as { cache?: boolean }).cache) track(`models:${done.id}`, { kind: 'models', label: `${done.name} model list` }, () => loadModels(done, true).then(() => {}))
       else toast.add({ title: `${done.name}: could not list models`, description: 'Refresh the model list from the picker.', color: 'warning' })

@@ -213,6 +213,21 @@ for (const where of ['local', 'session'] as const) {
   })
 }
 
+test('editing one of several providers or MCP servers saves (items kept from the reactive list)', async () => {
+  // Uses Vue's real reactivity, as the panel does: the kept items are proxies.
+  const a = await panel()
+  const first = await withProvider(a, 'sk-1')
+  await a.settings.saveProvider({ id: '', name: 'Second', baseUrl: 'https://second.example/v1', remember: true }, 'sk-2')
+  const edited = await a.settings.saveProvider({ ...first, name: 'Renamed' }, 'sk-1')
+  const s1 = await a.settings.saveMcpServer({ id: '', name: 'one', url: 'https://one.example/mcp', remember: true }, '')
+  await a.settings.saveMcpServer({ id: '', name: 'two', url: 'https://two.example/mcp', remember: true }, '')
+  await a.settings.saveMcpServer({ ...s1, allowAll: true }, '')
+  const b = await panel(); await b.settings.loadSettings()
+  assert.deepEqual(b.settings.settings.value.providers.map(p => p.name).sort(), ['Renamed', 'Second'])
+  assert.equal(b.settings.keys.value[edited.id], 'sk-1')
+  assert.deepEqual(b.settings.settings.value.mcpServers.map(s => `${s.name}:${!!s.allowAll}`).sort(), ['one:true', 'two:false'])
+})
+
 test('switching a credential between remembered and session leaves it in exactly one area', async () => {
   const a = await panel()
   const saved = await withProvider(a, 'sk-1', true)

@@ -70,7 +70,10 @@ if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
   chrome.storage.onChanged.addListener(changes => {
     if (!loaded.value || !Object.keys(changes).some(k => watched.test(k))) return
     if (Object.keys(changes).some(k => /^(mcp|cred):/.test(k))) forgetMcpConnections()
-    reload()
+    // Queued behind this panel's own writes: a reload that read storage while a save was half done
+    // (its key written, its item not yet) would replace the in-memory list with the older one, and
+    // the next save, which writes the difference, would then delete the item it never saw.
+    exclusive(reload).catch(() => {})
   })
 }
 
@@ -79,7 +82,9 @@ if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
 // change that was not kept. Callers report the failure.
 export const saveSettings = () => exclusive(writeSettings)
 async function writeSettings() {
-  const want = structuredClone(toRaw(settings.value))
+  // A plain copy: items kept from the reactive list are proxies, which structuredClone rejects
+  // (toRaw only unwraps the top level). Settings are plain JSON.
+  const want = JSON.parse(JSON.stringify(settings.value)) as Settings
   const { value: have } = await readStored()
   const set: Record<string, unknown> = {}
   const remove: string[] = []

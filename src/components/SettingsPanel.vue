@@ -53,16 +53,31 @@ function open(next: Screen, row?: string) {
   })
 }
 
-function pop() {
+// `focusRow` overrides the row to return to: after a save, the saved record's row (new id).
+function pop(focusRow?: string) {
   if (stack.value.length === 1) return emit('close')
   stack.value.pop()
   const top = stack.value.at(-1)!
+  if (focusRow) top.row = focusRow
+  const screenNow = top.screen
+  // A saved record's row can render a moment later: the list updates when storage reports the
+  // write. Wait briefly for it, unless the user has moved on, then fall back to Back.
+  const restore = (tries: number) => {
+    if (stack.value.at(-1)?.screen !== screenNow) return
+    const row = top.row && body.value?.querySelector<HTMLElement>(`[data-settings-row="${top.row}"]`)
+    if (row) {
+      row.focus({ preventScroll: true })
+      row.scrollIntoView({ block: 'nearest' })
+    } else if (focusRow && tries > 0) setTimeout(() => restore(tries - 1), 50)
+    else backButton.value?.$el.focus()
+  }
   nextTick(() => {
     if (body.value) body.value.scrollTop = top.scroll ?? 0
-    const row = top.row && body.value?.querySelector<HTMLElement>(`[data-settings-row="${top.row}"]`)
-    ;(row || backButton.value?.$el)?.focus()
+    restore(40)
   })
 }
+// A save returns to the list on the saved row; a removal or Cancel on the row that opened it.
+const saved = (prefix: string) => (id?: string) => pop(id ? `${prefix}:${id}` : undefined)
 
 // Back on an editor with unsaved edits asks first. Cancel in an editor discards without asking.
 const confirmDiscard = ref(false)
@@ -192,8 +207,8 @@ const count = (n: number, one: string, many: string) => n ? `${n} ${n === 1 ? on
 
       <PermissionsSection v-else-if="screen.name === 'permissions'" />
       <InstructionsSection v-else-if="screen.name === 'instructions'" ref="page" />
-      <ProviderEditor v-else-if="screen.name === 'provider'" ref="page" :key="screen.id ?? 'new'" :provider="opened.provider" :preset="screen.preset" @done="pop" @cancel="pop" />
-      <McpEditor v-else-if="screen.name === 'mcp-server'" ref="page" :key="screen.id ?? 'new'" :server="opened.server" @done="pop" @cancel="pop" />
+      <ProviderEditor v-else-if="screen.name === 'provider'" ref="page" :key="screen.id ?? 'new'" :provider="opened.provider" :preset="screen.preset" @done="saved('provider')($event)" @cancel="pop()" />
+      <McpEditor v-else-if="screen.name === 'mcp-server'" ref="page" :key="screen.id ?? 'new'" :server="opened.server" @done="saved('mcp')($event)" @cancel="pop()" />
     </div>
 
     <UModal v-model:open="confirmDiscard" title="Discard changes?" @after:leave="afterDialog" description="What you changed on this screen is not saved.">

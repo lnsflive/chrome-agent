@@ -38,6 +38,8 @@ const focused = page => page.evaluate(() => {
   const el = document.activeElement
   return el?.dataset.settingsRow ?? el?.getAttribute('aria-label') ?? el?.textContent?.trim() ?? ''
 })
+// Focus that settles a moment after a screen changes (a saved row renders once storage reports it).
+const focusIs = (page, want) => until('focus', async () => (await focused(page)) === want, 3000).then(() => true, () => false)
 const prompt = page => page.getByPlaceholder(/Ask about|Add a provider/)
 // Nothing wider than the panel: no sideways scroll on the page or in the Settings body.
 const fits = page => page.evaluate(() => {
@@ -93,7 +95,8 @@ try {
   await one.locator('[data-settings-screen="providers"]').waitFor()
   const row = one.getByRole('button', { name: 'Edit Example gateway with a deliberately long name for wrapping' })
   check('providers: a saved provider is a row named after it', await row.isVisible())
-  check('providers: after saving, focus returns to the Add row or Back', ['Back'].includes(await focused(one)) || /^provider:/.test(await focused(one)))
+  const providerId = async () => sw.evaluate(async () => Object.values(await chrome.storage.local.get(null)).find(v => v && v.baseUrl && /^Example gateway/.test(v.name))?.id)
+  check('provider add: focus lands on the saved provider\'s row', await focusIs(one, `provider:${await providerId()}`), await focused(one))
   await shot(one, '03-providers')
 
   // Back on a changed editor asks; Keep editing keeps the edit; Escape closes only the dialog.
@@ -120,6 +123,29 @@ try {
   await one.getByPlaceholder('My gateway').fill('Changed again')
   await one.getByRole('button', { name: 'Cancel' }).click()
   check('Cancel discards without asking', (await screenOf(one)) === 'providers' && !(await one.getByRole('dialog').count()))
+  check('Cancel returns focus to the row that opened the editor', /^provider:/.test(await focused(one)), await focused(one))
+
+  // Editing saves under a fresh id: focus follows the record to its new row. A long list is seeded
+  // first so the row has to be scrolled into view.
+  const before = await providerId()
+  await one.setViewportSize({ width: 420, height: 360 })
+  await sw.evaluate(async () => {
+    const set = {}
+    for (let i = 0; i < 12; i++) set[`provider:aaa-${i}`] = { id: `aaa-${i}`, name: `Sample provider ${i + 1}`, baseUrl: `https://provider-${i + 1}.example.test/v1`, remember: true }
+    await chrome.storage.local.set(set)
+  })
+  await one.getByText('Sample provider 12').waitFor()
+  await row.click()
+  await one.getByPlaceholder('My gateway').fill('Example gateway with a deliberately long name for wrapping')
+  await one.getByRole('button', { name: 'Save', exact: true }).click()
+  await one.locator('[data-settings-screen="providers"]').waitFor()
+  const after = await providerId()
+  const rowAfter = one.locator(`[data-settings-row="provider:${after}"]`)
+  check('provider edit: focus lands on the saved row under its new id', after !== before && await focusIs(one, `provider:${after}`), `${before} → ${after}, focused ${await focused(one)}`)
+  check('provider edit: the focused row is scrolled into view', await inView(one, rowAfter))
+  await sw.evaluate(async () => chrome.storage.local.remove([...Array(12).keys()].map(i => `provider:aaa-${i}`)))
+  await one.getByText('Sample provider 12').waitFor({ state: 'detached' })
+  await one.setViewportSize({ width: 420, height: 720 })
 
   // Escape over an open menu closes the menu, then goes Back.
   await one.getByRole('button', { name: 'Add provider' }).click()
@@ -149,6 +175,23 @@ try {
   await one.getByPlaceholder('Optional').press('Enter')
   await one.locator('[data-settings-screen="mcp"]').waitFor()
   check('keyboard: Enter in the editor saves and returns to the list', await one.getByRole('button', { name: 'Edit notes' }).isVisible() && /2 tools/.test(await one.getByRole('button', { name: 'Edit notes' }).innerText()))
+  const mcpId = () => sw.evaluate(async () => Object.entries(await chrome.storage.local.get(null)).find(([k]) => k.startsWith('mcp:'))?.[1]?.id)
+  check('MCP add: focus lands on the saved server\'s row', await focusIs(one, `mcp:${await mcpId()}`), await focused(one))
+  {
+    const was = await mcpId()
+    await one.getByRole('button', { name: 'Edit notes' }).click()
+    const allowAll = one.getByRole('switch', { name: 'Run all tools without asking' })
+    check('MCP editor: the permission note defers to the permission mode', /Tools follow your permission mode\. You can also allow individual tools from their confirmation card\./.test(await one.locator('[data-settings]').innerText()))
+    await allowAll.click()
+    await one.getByRole('button', { name: 'Save', exact: true }).click()
+    await one.locator('[data-settings-screen="mcp"]').waitFor()
+    const now = await mcpId()
+    check('MCP edit: focus lands on the saved row under its new id', now !== was && await focusIs(one, `mcp:${now}`), `${was} → ${now}, focused ${await focused(one)}`)
+    await one.getByRole('button', { name: 'Edit notes' }).click()
+    await allowAll.click()
+    await one.getByRole('button', { name: 'Save', exact: true }).click()
+    await one.locator('[data-settings-screen="mcp"]').waitFor()
+  }
   await shot(one, '06-mcp')
 
   // A failed connection keeps the editor open with an announced error.

@@ -8,7 +8,8 @@ import { toolCounts } from './state'
 // Add or edit one MCP server: a Streamable HTTP URL and an optional bearer token, kept like a
 // provider key. Same draft rules as the provider editor.
 const props = defineProps<{ server?: McpServer }>()
-const emit = defineEmits<{ done: [], cancel: [] }>()
+// done carries the saved record's id (a save stores it under a new one), or nothing after removal.
+const emit = defineEmits<{ done: [id?: string], cancel: [] }>()
 const toast = useToast()
 
 const blank = { id: '', name: '', url: '', token: '', remember: true, allowAll: false }
@@ -62,11 +63,13 @@ async function save() {
   try {
     if (!(await test(server, true))) return
     const token = form.value.token
+    let savedId: string | undefined
     const ok = await track(saveId, { kind: 'credentials', label: server.name, editor: true }, async () => {
       const saved = await saveMcpServer(server, token)
+      savedId = saved.id
       toolCounts.value = { ...toolCounts.value, [saved.id]: toolCounts.value[server.id] ?? 0 }
     })
-    if (ok) emit('done')
+    if (ok) emit('done', savedId)
   } finally {
     saving.value = false
   }
@@ -102,7 +105,7 @@ onUnmounted(() => forget(saveId))
       <USwitch
         v-model="form.allowAll"
         label="Run all tools without asking"
-        :description="form.allowAll ? 'Every tool on this server runs straight away, including ones that create, change or delete things. Only use this for a server you trust.' : 'Tools that are not read-only show a confirm card first. You can also allow single tools from the card.'"
+        :description="form.allowAll ? 'Every tool on this server runs straight away, including ones that create, change or delete things. Only use this for a server you trust.' : 'Tools follow your permission mode. You can also allow individual tools from their confirmation card.'"
       />
       <p v-if="error" role="alert" class="text-sm text-error break-words" data-editor-error>{{ error }}</p>
       <div v-if="server" class="pt-4 border-t border-default">
