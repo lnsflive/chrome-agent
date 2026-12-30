@@ -186,13 +186,13 @@ Two things needed care in a plain Vue app:
 
 ## Run locally
 
-Requires Node 24 or later (the tests use its Web Locks, as Chrome does) and pnpm 12 (or `npx pnpm@12.26.0` where pnpm is not installed),
+Requires Node 24 or later (the tests use its Web Locks, as Chrome does) and pnpm 12.26.0,
 plus Chrome or Chromium 116 or later.
 
 ```sh
-pnpm install
-pnpm build   # writes the extension to dist/ and type-checks
-pnpm dev     # rebuilds dist/ on every change
+pnpm install --frozen-lockfile
+pnpm run build   # writes the extension to dist/ and type-checks
+pnpm run dev   # rebuilds dist/ on every change
 ```
 
 1. Open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked**, and select
@@ -207,9 +207,20 @@ No key yet? Start the test server and add `http://127.0.0.1:8787/v1` as a provid
 node tests/mock-provider.mjs
 ```
 
+### Type checking
+
+The build runs `tsrs --runExternalCode --noEmit` in default mode. The `typescript` dependency
+aliases `tsrs@7.1.0` so the Vue mapper uses the Rust API too. Keep `TSRS_FAST` unset.
+The mapper covers `src/` so Nuxt UI components use their published type declarations.
+
+If the Rust compiler is incompatible with a platform, switch the `typescript` dependency to
+`7.1.2` and replace `tsrs` with `tsc` in the build script. Keep the same `@vue/content-mapper`
+version and configuration. Update the lockfile with `pnpm install`, then rerun the build,
+unit tests and browser tests before deploying. A type error stops the build.
+
 ## Deploy
 
-`pnpm deploy` builds, runs the unit tests, and copies `dist/` to the folder Chrome loads the
+`pnpm run deploy` builds, runs the unit tests, and copies `dist/` to the folder Chrome loads the
 extension from. Set that folder in an ignored `.env`, as described in `.env.example`:
 
 ```dotenv

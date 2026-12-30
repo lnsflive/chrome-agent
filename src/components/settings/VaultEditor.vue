@@ -77,8 +77,8 @@ async function save() {
 onUnmounted(() => { secretText.value = ''; forget(saveId) })
 
 const kinds = [
-  { value: 'env', label: 'Env', description: 'Readable. Shown here and can appear in chats and exports.' },
-  { value: 'secret', label: 'Secret', description: 'Write-only. Never shown again and never sent to the model.' }
+  { value: 'env' as const, label: 'Env', description: 'Readable. Shown here and can appear in chats and exports.' },
+  { value: 'secret' as const, label: 'Secret', description: 'Write-only. Never shown again and never sent to the model.' }
 ]
 const otherNames = computed(() => entries.value.filter(e => e.id !== existing?.id).map(e => e.name))
 </script>

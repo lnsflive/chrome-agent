@@ -173,6 +173,10 @@ Optional encryption of remembered provider keys, MCP tokens and vault Secret val
 
 ## Verification and deploy
 
+- `pnpm run build` bundles with Vite and checks types with default-mode `tsrs`.
+  The Vue mapper uses the same compiler through the `typescript` alias. The README
+  describes the explicit TypeScript 7.1.2 fallback for compatibility issues.
+
 - `pnpm test` (unit, including storage, vault, passphrase and chat encryption over an in-memory
   `chrome.storage` with deterministic gates), `pnpm e2e` (Playwright, mock provider, sample pages;
   it chains `tests/e2e-storage.mjs` for save failures and two panels, `tests/e2e-settings.mjs` for

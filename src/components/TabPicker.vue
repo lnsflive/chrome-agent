@@ -32,7 +32,8 @@ const selected = computed({
     </UTooltip>
     <template #content>
       <UCommandPalette
-        v-model="selected"
+        :model-value="selected"
+        @update:model-value="value => { if (Array.isArray(value)) selected = value }"
         multiple
         by="value"
         :groups="[{ id: 'tabs', label: 'Open tabs', items }]"
