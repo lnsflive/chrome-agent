@@ -186,7 +186,7 @@ Two things needed care in a plain Vue app:
 
 ## Run locally
 
-Requires Node 22 or later and pnpm 12 (or `npx pnpm@12.26.0` where pnpm is not installed),
+Requires Node 24 or later (the tests use its Web Locks, as Chrome does) and pnpm 12 (or `npx pnpm@12.26.0` where pnpm is not installed),
 plus Chrome or Chromium 116 or later.
 
 ```sh

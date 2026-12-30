@@ -9,6 +9,12 @@ export interface Gate { reached: Promise<void>, open: () => void }
 
 const clone = <T>(v: T): T => v === undefined ? v : structuredClone(v)
 
+// The protection lock (protect.ts) is a Web Lock, which Chrome always has. Without one the tests
+// would pass over an unlocked fallback and miss every coordination failure, so refuse to run.
+if (!(globalThis.navigator as Navigator | undefined)?.locks) {
+  throw new Error(`These tests need Web Locks (navigator.locks), in Node 24 or later; this is Node ${process.versions.node}.`)
+}
+
 export function installFakeChrome(opts: { getKeys?: boolean } = {}) {
   const stores: Record<string, Data> = { local: {}, session: {} }
   const listeners: Array<(changes: Record<string, { oldValue?: unknown, newValue?: unknown }>, area: string) => void> = []
