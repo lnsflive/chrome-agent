@@ -163,13 +163,13 @@ Optional encryption of remembered provider keys, MCP tokens and vault Secret val
 - Panels write concurrently; each queues its own writes (`src/lib/saves.ts`). Chat writes, the
   background sweep and protected writes hold one cross-window lock shared, which only a passphrase
   conversion holds exclusive, so writers never wait for each other and wait at most 10 s for a
-  conversion ([F-001](../storage-and-vault/findings/F-001-protected-write-lock.plan.md)). A
+  conversion ([F-001](../archive/storage-and-vault/findings/F-001-protected-write-lock.plan.md)). A
   conversation two panels both changed is kept as a "from another window" chat. Deleted chats stay
   deleted in every panel.
 - Failed writes show in a persistent banner with Retry; unsaved chats stay in memory and are
   listed as Not saved. `unlimitedStorage` removes the 10 MB cap. Screenshots are stripped before
   saving. Minimum Chrome 116 (a fallback covers `getKeys`). Details:
-  [../storage-and-vault/storage.plan.md](../storage-and-vault/storage.plan.md).
+  [../archive/storage-and-vault/storage.plan.md](../archive/storage-and-vault/storage.plan.md).
 
 ## Verification and deploy
 

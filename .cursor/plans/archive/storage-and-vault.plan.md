@@ -61,12 +61,25 @@ isProject: true
 
 # Storage, vault and passphrase lock
 
+**Outcome (archived 2026-12-29).** Shipped on `main` and deployed at `2001692`. The release covers:
+
+- save-failure recovery and `unlimitedStorage`;
+- Settings in the sidebar;
+- the profile-wide vault, with redaction across cards, results, screenshots, provider traffic and exports;
+- passphrase protection, with optional chat-history encryption.
+
+Chat writers, background maintenance and conversions coordinate through one Web Lock in two modes ([F-001](storage-and-vault/findings/F-001-protected-write-lock.plan.md)). Failed chat deletes are never retried; the user deletes again from the menu.
+
+Tests now require Node 24 or later because they use Web Locks. Node 22 has none, so they refuse to run there. The NAS has no working Node 24, so this release was built and tested on a workstation (119 unit tests, 340 browser checks). The verified `dist/` was then copied to the hosted folder and checked file by file.
+
+Left out on purpose: the open ideas in the [suggestions log](../reference/suggestions.plan.md), S-002 to S-008.
+
 The agent can fill named values on any supported site in every permission mode. Settings lives at
 the bottom of the chat sidebar. Users can recover from save failures and choose what to encrypt.
 
 ## Current state
 
-2026-12-29 on `main`, committed locally, not pushed or deployed. Every todo is done: storage and
+2026-12-29 at `2001692` on `main`, pushed and deployed; archived. Every todo is done: storage and
 save recovery, Settings in the sidebar, the portable vault, passphrase protection and optional
 chat-history encryption, with README, product reference and screenshots current. Lifecycle
 review corrections are in: unlock replays only saves the lock deferred; a failed chat delete is
@@ -76,11 +89,10 @@ a panel never writes back a draft it only restored; a failed session write after
 reports the state that resulted. Chat writers, background maintenance and conversions coordinate
 through one lock in two modes ([F-001](storage-and-vault/findings/F-001-protected-write-lock.plan.md)).
 Verification: `pnpm build`, `pnpm test` 119 pass, `pnpm e2e` 78 + 41 + 50 + 79 + 40 + 52 pass.
-The plan stays active until the work is pushed and deployed (on authorization); archive it then.
 
-Read the [product baseline](reference/product.plan.md), [storage design and results](storage-and-vault/storage.plan.md),
+Read the [product baseline](../reference/product.plan.md), [storage design and results](storage-and-vault/storage.plan.md),
 [Settings design and wireframes](storage-and-vault/settings.plan.md) and
-[deferred suggestions](reference/suggestions.plan.md). Work in YAML order. Implement and
+[deferred suggestions](../reference/suggestions.plan.md). Work in YAML order. Implement and
 verify each slice together. Show the Passphrase row when its screen works. Do not
 ship dead links or enable secret filling without redaction.
 
