@@ -377,24 +377,34 @@ test('turning chat encryption off with the conversion stopped right after its sw
 
 // --- Unlock replays only lock-deferred saves; session failure messages (final lifecycle review) ---
 
-test('unlock replays only saves deferred by the lock: a failed delete keeps its Retry and is not run', async () => {
+test('unlock replays only saves deferred by the lock, never an ordinary failure', async () => {
   const { p } = await history()
   await protectChats(p)
-  // A delete that failed for another reason (storage error), tracked like the app does.
-  fake.fail('local', 'set', /^deleted:c1$/, 1)
-  await p.saves.track('delete:c1', { kind: 'chats', label: 'Deleting a chat' }, () => p.history.deleteChat('c1'))
-  assert.ok(p.saves.failures.has('delete:c1') && !p.saves.failures.get('delete:c1')!.locked, 'an ordinary failure')
-  // The conversation goes on and saves; then a lock with a deferred draft, and an unlock.
-  await p.history.loadChat('c1')
-  await p.history.saveChat('c1', [msg('m1', 'user', 'q'), msg('m2', 'assistant', 'a'), msg('m3', 'user', 'q2'), msg('m4', 'assistant', 'a2')])
+  // An ordinary failed save (storage error), and a save deferred by the lock.
+  fake.fail('local', 'set', /^title:c2$/, 1)
+  await p.saves.track('rename:c2', { kind: 'chats', label: 'Rename' }, () => p.history.renameChat('c2', 'synthetic-failed-rename'))
+  assert.ok(p.saves.failures.has('rename:c2') && !p.saves.failures.get('rename:c2')!.locked)
   await p.unlock.lockNow()
   await p.saves.track('draft:c2', { kind: 'draft', label: 'Draft', chatId: 'c2' }, () => p.history.saveDraft('c2', 'synthetic-deferred'))
-  assert.ok(p.saves.failures.get('draft:c2')?.locked, 'a deferred save')
+  assert.ok(p.saves.failures.get('draft:c2')?.locked)
   await p.unlock.unlock('synthetic pass')
   await p.saves.retryUnsaved()
   assert.equal(await p.history.loadDraft('c2'), 'synthetic-deferred', 'the deferred save was written')
-  assert.equal((await p.history.loadChat('c1')).length, 4, 'the chat was not deleted')
-  assert.ok(p.saves.failures.has('delete:c1'), 'the failed delete still waits for an explicit Retry')
+  assert.ok(p.saves.failures.has('rename:c2'), 'the ordinary failure still waits for Retry')
+  assert.ok(!(await p.history.listChats()).some(c => c.title === 'synthetic-failed-rename'))
+})
+
+test('a delete whose tombstone write fails removes nothing', async () => {
+  const { p } = await history()
+  await protectChats(p)
+  const before = structuredClone(fake.stores.local)
+  fake.fail('local', 'set', /^deleted:c1$/, 1)
+  await assert.rejects(p.history.deleteChat('c1'))
+  assert.deepEqual(fake.stores.local, before, 'the chat, its revisions and draft are untouched')
+  // Locked: deleting explicitly still works, and needs no key.
+  await p.unlock.lockNow()
+  await p.history.deleteChat('c1')
+  assert.ok(!(await p.history.listChats()).some(c => c.id === 'c1'))
 })
 
 test('a failed session write after a conversion reports the state that actually resulted', async () => {

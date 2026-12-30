@@ -321,13 +321,6 @@ export async function lastOpen(): Promise<string | null> {
 
 // The tombstone is the deletion: written first, on its own, and honoured by every read from then
 // on. Removing the chat's keys afterwards only frees space; if that fails, the listing retries it.
-// The ids of the messages a chat has stored now (empty when never saved, or when sealed and
-// locked: a locked chat's contents are not read). A delete compares them with what the chat had
-// when it was asked, so a retried delete never removes messages added since.
-export async function storedMessageIds(id: string): Promise<string[]> {
-  try { return (await loadChat(id)).map(m => m.id) } catch { return [] }
-}
-
 // Under the protection lock like other chat writers: a conversion's switch must not write back a
 // record this removes. Deleting needs no key, so it works while locked.
 export const deleteChat = (id: string) => exclusiveWith(withWriteLock, async () => {

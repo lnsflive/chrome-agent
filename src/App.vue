@@ -5,7 +5,7 @@ import ChatView from './components/ChatView.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import ChatRow from './components/ChatRow.vue'
 import { loadSettings, loaded, settings } from './lib/settings'
-import { branchChat, chatToJson, chatToMarkdown, deleteChat, fileName, lastOpen, listChats, loadChat, LockedChat, saveDraft, storedMessageIds, pinChat, pinWhenSaved, rememberOpen, renameChat, titleFrom, type ChatSummary } from './lib/history'
+import { branchChat, chatToJson, chatToMarkdown, deleteChat, fileName, lastOpen, listChats, loadChat, LockedChat, saveDraft, pinChat, pinWhenSaved, rememberOpen, renameChat, titleFrom, type ChatSummary } from './lib/history'
 import { failures, forget, track, unsavedChats, unsavedDrafts } from './lib/saves'
 import SaveFailures from './components/SaveFailures.vue'
 import { currentSecrets, scrub, scrubText } from './lib/redact'
@@ -215,25 +215,22 @@ async function onSaved() {
 // The cleanup is part of the tracked write, so a delete retried from the banner finishes the same way.
 // Only once it is deleted: nothing of it is retried later, even a save that failed before. If the
 // delete fails, its unsaved messages, draft and retries stay, and the chat stays open.
+// A delete is never retried on its own: not by the banner's Retry, not after an unlock. If it
+// fails, nothing of the chat is removed (its messages, draft and pending saves stay as they are),
+// and the user is told they can delete it again from its menu, through the same confirmation. A
+// delete repeated later always acts on the chat as it is then. Deleting works on a locked chat too.
 async function removeChat(id: string) {
-  // The messages the chat had when deletion was asked, saved or still in memory. A retry is refused
-  // when the conversation went on after the delete failed (a message it did not have): a stale
-  // delete never removes newer work. Retrying a save that was already pending adds nothing new, so
-  // a Retry of both still deletes, as asked.
-  const messageIds = async () => new Set([...(await storedMessageIds(id)), ...(unsavedChats.get(id) ?? []).map(m => m.id)])
-  const asked = await messageIds()
-  await track(`delete:${id}`, { kind: 'chats', label: 'Deleting a chat' }, async () => {
-    if ([...(await messageIds())].some(m => !asked.has(m))) {
-      forget(`delete:${id}`)
-      toast.add({ title: 'Not deleted', description: 'This chat has new messages since the delete failed. Delete it again if you still want to.', color: 'warning' })
-      return
-    }
+  try {
     await deleteChat(id)
-    for (const k of [`chat:${id}`, `draft:${id}`]) forget(k)
-    unsavedChats.delete(id)
-    unsavedDrafts.delete(id)
-    if (id === chatId.value) newChat()
-  })
+  } catch {
+    toast.add({ title: 'Chat not deleted', description: 'It is kept as it was. Delete it again from its menu to try once more.', color: 'error', icon: 'i-lucide-trash-2' })
+    await refreshHistory()
+    return
+  }
+  for (const k of [`chat:${id}`, `draft:${id}`]) forget(k)
+  unsavedChats.delete(id)
+  unsavedDrafts.delete(id)
+  if (id === chatId.value) newChat()
   await refreshHistory()
 }
 

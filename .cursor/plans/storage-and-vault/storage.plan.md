@@ -85,5 +85,6 @@ Run against the build of this change on 2026-12-23.
   question saved while the reply streams, edited question saved before its reply, failed first save
   recovered on finish, temporary chat never saved, draft recovery by chat id in the prompt and in a
   new panel, provider, MCP (session token) and instructions editors keeping edits, two panels with
-  overlapping settings, rename, same-chat conflict and in-flight delete, failed delete and retry.
+  overlapping settings, rename, same-chat conflict and in-flight delete, and a failed delete (since
+  2026-12-29 never retried: it keeps the chat, explains itself, and is deleted again from the menu).
 - `pnpm e2e`: 78 pass.

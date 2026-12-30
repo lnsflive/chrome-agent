@@ -36,6 +36,8 @@ function FAULTS() {
     hold: (area, op, match, name) => rules.push({ area, op, match, times: 1, gate: name }),
     open: name => gates[name]?.release(),
     held: name => !!gates[name]?.waiting,
+    // Rules still waiting to fail an operation (a one-shot rule is used up once it has failed one).
+    pending: () => rules.filter(r => !r.gate && r.times > 0).length,
     clear: () => { rules.length = 0; for (const g of Object.values(gates)) g.release() }
   }
   for (const a of ['local', 'session']) for (const op of ['set', 'remove']) {
@@ -399,7 +401,7 @@ try {
     await fresh.close()
   }
 
-  // --- 6. A failed deletion keeps everything and the chat can still be saved ------------------------
+  // --- 6. A failed deletion keeps everything; it is never retried on its own ------------------------
   {
     const id = await newChat(one)
     await faults(one, 'fail', 'local', 'set', `^chat:${id}:`)
@@ -410,26 +412,30 @@ try {
     await one.locator(`[data-chat-row="${id}"]`).getByRole('button', { name: /^Actions for / }).click()
     await one.getByRole('menuitem', { name: 'Delete' }).click()
     await one.locator('[data-confirm-delete]').click()
-    await until('delete failure listed', async () => /Deleting a chat/.test(await banner(one).innerText()))
+    const toastText = await until('delete failure explained', async () => { const t = await one.locator('body').innerText(); return /Chat not deleted/.test(t) && t })
     if (await one.locator('[data-recents]').isVisible()) await one.getByRole('button', { name: 'Close sidebar' }).click()
     await one.locator('[data-recents]').waitFor({ state: 'hidden' })
-    check('failed delete: the chat stays open with its unsaved messages and its save is still listed', (await chatIdOf(one)) === id && (await one.locator('article').count()) === 2 && /This chat/.test(await banner(one).innerText()))
+    check('failed delete: says so and how to delete again; the chat stays open with its unsaved messages', /Delete it again from its menu/.test(toastText) && (await chatIdOf(one)) === id && (await one.locator('article').count()) === 2)
+    check('failed delete: the banner lists only the save, not the delete', /This chat/.test(await banner(one).innerText()) && !/Deleting a chat/.test(await banner(one).innerText()))
     await faults(one, 'clear')
     await banner(one).getByRole('button', { name: 'Retry' }).click()
-    await until('chat saved and deleted as retried', async () => (await readStore()).deleted.includes(id) || (await storedChat(id))?.count === 2)
-    // Retry runs both: the save and the delete the user asked for. The delete wins.
-    await until('deleted after retry', async () => (await readStore()).deleted.includes(id))
-    check('failed delete: Retry completes the delete the user asked for', !(await storedChat(id)))
-    // And a chat whose delete failed, then was not retried, can still be saved.
+    await until('chat saved by Retry', async () => (await storedChat(id))?.count === 2)
+    await one.waitForTimeout(500)
+    check('failed delete: Retry saves the chat and does not delete it', (await storedChat(id))?.count === 2 && !(await readStore()).deleted.includes(id) && !(await banner(one).count()))
+    // Deleting again through the normal confirmation works.
+    await deleteOpenChat(one)
+    await until('deleted again', async () => (await readStore()).deleted.includes(id))
+    check('failed delete: deleting again from the menu deletes it', !(await storedChat(id)))
+    // And a chat whose delete failed can still be saved.
     const kept = await newChat(one)
     await ask(one, 'What tabs do I have open?')
-    await faults(one, 'fail', 'local', 'set', `^deleted:${kept}$`)
+    await faults(one, 'fail', 'local', 'set', `^deleted:${kept}$`, 1)
     await deleteOpenChat(one)
-    await until('delete failure listed', async () => /Deleting a chat/.test(await banner(one).innerText()))
+    await until('delete failed', async () => (await faults(one, 'pending')) === 0)
     await faults(one, 'clear')
     await ask(one, 'What tabs do I have open?')
     await until('saved after failed delete', async () => (await storedChat(kept))?.count === 4)
-    check('failed delete: later saves of that chat still work', true)
+    check('failed delete: later saves of that chat still work', (await chatIdOf(one)) === kept && !(await readStore()).deleted.includes(kept))
   }
 } catch (e) {
   check('run completed', false, String(e.message ?? e).split('\n').slice(0, 3).join(' | '))

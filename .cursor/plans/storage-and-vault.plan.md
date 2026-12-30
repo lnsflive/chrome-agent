@@ -69,13 +69,13 @@ the bottom of the chat sidebar. Users can recover from save failures and choose 
 2026-12-29 on `main`, committed locally, not pushed or deployed. Every todo is done: storage and
 save recovery, Settings in the sidebar, the portable vault, passphrase protection and optional
 chat-history encryption, with README, product reference and screenshots current. Lifecycle
-review corrections are in: unlock replays only saves the lock deferred (a failed delete keeps its
-Retry, and a delete retried after the chat gained new messages is refused); a locked screen returns
-to its chat and latest draft when protection is removed elsewhere, as on unlock; a panel never
-writes back a draft it only restored; a failed session write after a conversion reports the
-state that resulted. Chat writers, background maintenance and conversions coordinate through one
-lock in two modes ([F-001](storage-and-vault/findings/F-001-protected-write-lock.plan.md)).
-Verification: `pnpm build`, `pnpm test` 117 pass, `pnpm e2e` 78 + 39 + 50 + 79 + 40 + 48 pass.
+review corrections are in: unlock replays only saves the lock deferred; a failed chat delete is
+never retried (not by Retry, not after unlock), keeps everything and says to delete again from the
+menu; a locked screen returns to its chat and latest draft when protection is removed elsewhere;
+a panel never writes back a draft it only restored; a failed session write after a conversion
+reports the state that resulted. Chat writers, background maintenance and conversions coordinate
+through one lock in two modes ([F-001](storage-and-vault/findings/F-001-protected-write-lock.plan.md)).
+Verification: `pnpm build`, `pnpm test` 118 pass, `pnpm e2e` 78 + 41 + 50 + 79 + 40 + 52 pass.
 The plan stays active until the work is pushed and deployed (on authorization); archive it then.
 
 Read the [product baseline](reference/product.plan.md), [storage design and results](storage-and-vault/storage.plan.md),
