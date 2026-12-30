@@ -147,7 +147,8 @@ Optional encryption of remembered provider keys, MCP tokens and vault Secret val
   reopens on unlock, or when the passphrase is removed in another window, with them, and they
   are saved, never resent. Unlock replays only saves the lock deferred; other failed saves keep
   the banner's Retry. A failed delete is never retried, by Retry or after unlock: it removes
-  nothing (the tombstone is written first), keeps the chat, its draft and pending saves, and a
+  nothing (the tombstone is written first; once it is, the delete has succeeded and key cleanup is
+  best-effort), keeps the chat, its draft and pending saves, and a
   toast says to delete it again from its menu. Locked chats can still be deleted on purpose. Text
   restored into a prompt is not saved back, so a panel that opens a chat never writes an older
   draft over a newer one. A passphrase change keeps

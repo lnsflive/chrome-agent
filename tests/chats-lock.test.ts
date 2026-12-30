@@ -431,3 +431,21 @@ test('a failed session write after a conversion reports the state that actually 
   assert.equal((await p.protect.readConfig()).config, null)
   assert.equal(plaintext(...ALL).length, ALL.length, 'chats are readable')
 })
+
+test('once the tombstone is written the delete succeeds, even if finding or removing its keys fails', async () => {
+  const { p } = await history()
+  await protectChats(p)
+  // Key enumeration fails after the tombstone write.
+  fake.fail('local', 'get', /^\*$/, 1)
+  await p.history.deleteChat('c1')
+  assert.ok(fake.stores.local!['deleted:c1'], 'the tombstone is written')
+  assert.ok(!(await p.history.listChats()).some(c => c.id === 'c1'), 'the chat is deleted')
+  assert.deepEqual(await p.history.loadChat('c1'), [], 'and reads as deleted')
+  // Removing the keys fails instead.
+  fake.fail('local', 'remove', /^(chat|meta|title|draft|pin):c2/, 1)
+  await p.history.deleteChat('c2')
+  assert.ok(!(await p.history.listChats()).some(c => c.id === 'c2'))
+  // The listing's sweep removes what was left.
+  await p.history.listChats(); await p.history.settled()
+  assert.deepEqual(Object.keys(fake.stores.local!).filter(k => /^(chat|meta|title|draft|pin):c[12](:|$)/.test(k)), [], 'leftovers swept')
+})

@@ -320,13 +320,15 @@ export async function lastOpen(): Promise<string | null> {
 }
 
 // The tombstone is the deletion: written first, on its own, and honoured by every read from then
-// on. Removing the chat's keys afterwards only frees space; if that fails, the listing retries it.
+// on. Once it is written the delete has succeeded. Finding and removing the chat's keys afterwards
+// only frees space: either can fail without failing the delete, and the listing's sweep removes
+// what is left.
 // Under the protection lock like other chat writers: a conversion's switch must not write back a
 // record this removes. Deleting needs no key, so it works while locked.
 export const deleteChat = (id: string) => exclusiveWith(withWriteLock, async () => {
   await area().set({ [tomb(id)]: Date.now() })
   seen.delete(id)
-  await area().remove(await chatKeys(id)).catch(() => {})
+  await chatKeys(id).then(keys => area().remove(keys)).catch(() => {})
 })
 
 // A new chat that starts with a copy of another's messages (up to the point it branched from),

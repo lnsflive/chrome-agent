@@ -212,9 +212,6 @@ async function onSaved() {
   await refreshHistory()
 }
 
-// The cleanup is part of the tracked write, so a delete retried from the banner finishes the same way.
-// Only once it is deleted: nothing of it is retried later, even a save that failed before. If the
-// delete fails, its unsaved messages, draft and retries stay, and the chat stays open.
 // A delete is never retried on its own: not by the banner's Retry, not after an unlock. If it
 // fails, nothing of the chat is removed (its messages, draft and pending saves stay as they are),
 // and the user is told they can delete it again from its menu, through the same confirmation. A

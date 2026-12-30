@@ -75,7 +75,7 @@ menu; a locked screen returns to its chat and latest draft when protection is re
 a panel never writes back a draft it only restored; a failed session write after a conversion
 reports the state that resulted. Chat writers, background maintenance and conversions coordinate
 through one lock in two modes ([F-001](storage-and-vault/findings/F-001-protected-write-lock.plan.md)).
-Verification: `pnpm build`, `pnpm test` 118 pass, `pnpm e2e` 78 + 41 + 50 + 79 + 40 + 52 pass.
+Verification: `pnpm build`, `pnpm test` 119 pass, `pnpm e2e` 78 + 41 + 50 + 79 + 40 + 52 pass.
 The plan stays active until the work is pushed and deployed (on authorization); archive it then.
 
 Read the [product baseline](reference/product.plan.md), [storage design and results](storage-and-vault/storage.plan.md),
