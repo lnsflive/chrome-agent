@@ -10,20 +10,20 @@ todos:
     status: completed
   - id: publish-release
     content: "Publish the verified revision and compare the hosted files with the tested build."
-    status: in_progress
+    status: completed
 isProject: true
 ---
 
 # Rust type checking
 
-Use the same Rust compiler for command-line checks and the Vue mapper API.
-Keep the default diagnostic behavior and the existing deployment checks.
+**Outcome.** Chrome Agent shipped from `bd0fcb8` with default-mode tsrs for both CLI checks
+and the Vue mapper API. The release passed 119 unit tests and 340 browser checks. All 14
+hosted files matched the tested bundle. The explicit TypeScript 7.1.2 fallback matched the
+13 diagnostic probes and produced identical extension files.
 
 ## Current state
 
-2026-12-29 on main. The compiler alias and scoped mapper match the tested candidate.
-Both compilers passed the source diagnostic checks. The frozen build, unit tests and all six browser suites passed.
-The next step is `publish-release`.
+2026-12-29 on main. Deployment and verification of `bd0fcb8` are complete.
 
 ## Design
 
