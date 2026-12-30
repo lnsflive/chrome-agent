@@ -17,7 +17,7 @@ import ModelPicker from './ModelPicker.vue'
 import PermissionPicker from './PermissionPicker.vue'
 import ChatMarkdown from './ChatMarkdown.vue'
 import UnlockForm from './UnlockForm.vue'
-import { chatsSealed, lockState } from '../lib/unlock'
+import { chatsSealedNow, lockState } from '../lib/unlock'
 
 // A temporary chat is never saved: it is gone when you start another chat or close the panel.
 const props = defineProps<{ chatId: string, initialMessages: UIMessage[], temporary?: boolean }>()
@@ -27,11 +27,14 @@ const emit = defineEmits<{ saved: [], branch: [messages: UIMessage[], draft: str
 const input = ref('')
 // A normal chat keeps what you typed: restored when the chat opens, saved as you type. A draft whose
 // save failed is still in memory and wins over the stored one.
+// Text put back into the prompt is not an edit: it is not saved again, so a panel that opens a chat
+// never writes an older copy of its draft over a newer one saved in another panel.
+let restored: string | null = null
 if (!props.temporary) {
   const unsaved = unsavedDrafts.get(props.chatId)
   if (unsaved !== undefined) input.value = unsaved
   // A locked draft stays where it is (the chat itself shows locked; see App.vue).
-  else loadDraft(props.chatId).then(text => { if (!input.value) input.value = text }, () => {})
+  else loadDraft(props.chatId).then(text => { if (!input.value && text) { restored = text; input.value = text } }, () => {})
 }
 // The prompt sizes itself by measuring its text. Measured while hidden (behind Settings) or while the
 // panel is still opening, it has no width, so one line reads as many and the box sticks at its
@@ -67,6 +70,8 @@ function persistDraft(id: string, text: string) {
 let pendingDraft: (() => void) | null = null
 watch(input, text => {
   if (props.temporary) return
+  if (restored !== null && text === restored) { restored = null; return }
+  restored = null
   clearTimeout(draftTimer)
   const id = props.chatId
   pendingDraft = () => { pendingDraft = null; persistDraft(id, text) }
@@ -142,7 +147,7 @@ async function persist() {
 // kept in memory and its save is refused, then written sealed after unlock (App.vue). Nothing is
 // sent again. The view is replaced by the locked screen.
 watch(lockState, async state => {
-  if (state !== 'locked' || props.temporary || !chat.value!.messages.length || !(await chatsSealed())) return
+  if (state !== 'locked' || props.temporary || !chat.value!.messages.length || !chatsSealedNow.value) return
   if (chat.value!.status === 'streaming' || chat.value!.status === 'submitted') await chat.value!.stop()
   await persist()
 })
@@ -168,8 +173,10 @@ const count = computed(() => chat.value!.messages.length)
 defineExpose({
   messages: () => JSON.parse(JSON.stringify(chat.value!.messages)) as UIMessage[],
   count,
-  // What is in the prompt now (the locked screen keeps it in memory before this view closes).
-  draft: () => input.value
+  // Typed here and not saved yet (the locked screen keeps it in memory before this view closes).
+  // Text restored from storage, or already saved, is not: replaying it could overwrite a newer
+  // draft another panel saved.
+  draft: () => pendingDraft ? input.value : ''
 })
 
 const status = computed(() => chat.value!.status)

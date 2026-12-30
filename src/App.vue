@@ -5,15 +5,16 @@ import ChatView from './components/ChatView.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import ChatRow from './components/ChatRow.vue'
 import { loadSettings, loaded, settings } from './lib/settings'
-import { branchChat, chatToJson, chatToMarkdown, deleteChat, fileName, lastOpen, listChats, loadChat, LockedChat, saveDraft, pinChat, pinWhenSaved, rememberOpen, renameChat, titleFrom, type ChatSummary } from './lib/history'
+import { branchChat, chatToJson, chatToMarkdown, deleteChat, fileName, lastOpen, listChats, loadChat, LockedChat, saveDraft, storedMessageIds, pinChat, pinWhenSaved, rememberOpen, renameChat, titleFrom, type ChatSummary } from './lib/history'
 import { failures, forget, track, unsavedChats, unsavedDrafts } from './lib/saves'
 import SaveFailures from './components/SaveFailures.vue'
 import { currentSecrets, scrub, scrubText } from './lib/redact'
 import { loadVault } from './lib/vault'
-import { chatsSealed, lockState, refreshLock } from './lib/unlock'
+import { chatsSealed, chatsSealedNow, lockState, refreshLock } from './lib/unlock'
 import UnlockForm from './components/UnlockForm.vue'
 import { retryUnsaved } from './lib/saves'
 
+const toast = useToast()
 const view = ref<'chat' | 'settings'>('chat')
 // Settings opens on its index, or on Providers when there is no provider yet (first run).
 const settingsStart = ref<'index' | 'providers'>('index')
@@ -119,7 +120,9 @@ watch(lockState, async (state, before) => {
   // Every saved-kind chat closes, saved or not: a new chat with only a draft is history too. What
   // was typed is kept in memory first (unsavedDrafts) and never written plain; its save is refused
   // while locked and written sealed after unlock. The view comes back with it, nothing sent.
-  if (state === 'locked' && !temporary.value && await chatsSealed()) {
+  // Decided synchronously from the state this change came with: an await here could see a later
+  // state (the passphrase removed elsewhere a moment later) and leave the typed text untracked.
+  if (state === 'locked' && !temporary.value && chatsSealedNow.value) {
     const id = chatId.value, typed = chatView.value?.draft()
     if (typed) {
       unsavedDrafts.set(id, typed)
@@ -131,9 +134,10 @@ watch(lockState, async (state, before) => {
     }
     lockedChat.value = id
   }
-  // Unlocked: show the chat first, so its view takes what was typed from memory, then write the
-  // saves refused meanwhile. Nothing is sent to a model.
-  if (before === 'locked' && state === 'unlocked') {
+  // Unlocked here or elsewhere, or the passphrase removed in another window: show the chat first,
+  // so its view takes what was typed from memory, then write the saves refused meanwhile (plain
+  // when protection is now off). Nothing is sent to a model.
+  if (before === 'locked' && state !== 'locked') {
     if (lockedChat.value) await show(lockedChat.value).catch(() => {})
     await nextTick()
     await retryUnsaved()
@@ -143,6 +147,8 @@ watch(lockState, async (state, before) => {
 async function onUnlocked() {
   // The lock state watcher above reopens the chat and writes what waited.
   await refreshLock()
+  // Protection was removed in another window before this screen noticed: nothing to unlock.
+  if (lockState.value !== 'locked' && lockedChat.value) await show(lockedChat.value).catch(() => {})
   await refreshHistory()
 }
 
@@ -210,7 +216,18 @@ async function onSaved() {
 // Only once it is deleted: nothing of it is retried later, even a save that failed before. If the
 // delete fails, its unsaved messages, draft and retries stay, and the chat stays open.
 async function removeChat(id: string) {
+  // The messages the chat had when deletion was asked, saved or still in memory. A retry is refused
+  // when the conversation went on after the delete failed (a message it did not have): a stale
+  // delete never removes newer work. Retrying a save that was already pending adds nothing new, so
+  // a Retry of both still deletes, as asked.
+  const messageIds = async () => new Set([...(await storedMessageIds(id)), ...(unsavedChats.get(id) ?? []).map(m => m.id)])
+  const asked = await messageIds()
   await track(`delete:${id}`, { kind: 'chats', label: 'Deleting a chat' }, async () => {
+    if ([...(await messageIds())].some(m => !asked.has(m))) {
+      forget(`delete:${id}`)
+      toast.add({ title: 'Not deleted', description: 'This chat has new messages since the delete failed. Delete it again if you still want to.', color: 'warning' })
+      return
+    }
     await deleteChat(id)
     for (const k of [`chat:${id}`, `draft:${id}`]) forget(k)
     unsavedChats.delete(id)

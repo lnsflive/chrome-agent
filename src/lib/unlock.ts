@@ -15,6 +15,9 @@ import { CONFIG, UNLOCKED, readConfig, withWriteLock } from './protect.ts'
 
 export type LockState = 'off' | 'locked' | 'unlocked'
 export const lockState = ref<LockState>('off')
+// Whether chat history is sealed, as of the same read as lockState (both set together), so a watcher
+// of lockState can decide without a second read that may already see a later state.
+export const chatsSealedNow = ref(false)
 
 export class Locked extends Error {
   constructor(what = 'This') { super(`${what} is protected by your passphrase. Unlock in Settings → Passphrase first.`) }
@@ -27,6 +30,7 @@ export async function refreshLock() {
   const { config } = await readConfig()
   const unlocked = config ? await importUnlocked((await session().get(UNLOCKED))[UNLOCKED], config) : null
   current = { config, unlocked }
+  chatsSealedNow.value = !!config?.chats
   lockState.value = !config ? 'off' : unlocked ? 'unlocked' : 'locked'
   return current
 }

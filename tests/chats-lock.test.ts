@@ -346,7 +346,9 @@ test('turning chat encryption off: the switch alone leaves every record readable
   const { p } = await history()
   const to = await protectChats(p)
   fake.fail('session', 'set', /^lock:unlocked$/, 1)
-  await assert.rejects(p.protect.setChatEncryption(to.unlocked, false), /could not stay unlocked/)
+  // Same key: this window's existing unlock still holds, so the change simply succeeds.
+  await p.protect.setChatEncryption(to.unlocked, false)
+  assert.equal(p.unlock.lockState.value === 'locked', false)
   const switchSet = fake.calls.filter(c => c.op === 'set' && c.keys.includes('lock:config')).at(-1) as { items: Record<string, unknown> }
   const sealedInSwitch = Object.entries(switchSet.items).filter(([k, v]) => /^(chat|title|draft):/.test(k) && p.lock.isSealed(v))
   assert.deepEqual(sealedInSwitch, [], 'the switch wrote nothing sealed')
@@ -371,4 +373,51 @@ test('turning chat encryption off with the conversion stopped right after its sw
   await assert.rejects(p.protect.setChatEncryption(to.unlocked, false))
   ;(chrome.storage.local as { get: unknown }).get = realGet
   assert.equal(plaintext(...ALL).length, ALL.length, 'every chat record is plain from the switch alone')
+})
+
+// --- Unlock replays only lock-deferred saves; session failure messages (final lifecycle review) ---
+
+test('unlock replays only saves deferred by the lock: a failed delete keeps its Retry and is not run', async () => {
+  const { p } = await history()
+  await protectChats(p)
+  // A delete that failed for another reason (storage error), tracked like the app does.
+  fake.fail('local', 'set', /^deleted:c1$/, 1)
+  await p.saves.track('delete:c1', { kind: 'chats', label: 'Deleting a chat' }, () => p.history.deleteChat('c1'))
+  assert.ok(p.saves.failures.has('delete:c1') && !p.saves.failures.get('delete:c1')!.locked, 'an ordinary failure')
+  // The conversation goes on and saves; then a lock with a deferred draft, and an unlock.
+  await p.history.loadChat('c1')
+  await p.history.saveChat('c1', [msg('m1', 'user', 'q'), msg('m2', 'assistant', 'a'), msg('m3', 'user', 'q2'), msg('m4', 'assistant', 'a2')])
+  await p.unlock.lockNow()
+  await p.saves.track('draft:c2', { kind: 'draft', label: 'Draft', chatId: 'c2' }, () => p.history.saveDraft('c2', 'synthetic-deferred'))
+  assert.ok(p.saves.failures.get('draft:c2')?.locked, 'a deferred save')
+  await p.unlock.unlock('synthetic pass')
+  await p.saves.retryUnsaved()
+  assert.equal(await p.history.loadDraft('c2'), 'synthetic-deferred', 'the deferred save was written')
+  assert.equal((await p.history.loadChat('c1')).length, 4, 'the chat was not deleted')
+  assert.ok(p.saves.failures.has('delete:c1'), 'the failed delete still waits for an explicit Retry')
+})
+
+test('a failed session write after a conversion reports the state that actually resulted', async () => {
+  const { p } = await history()
+  const to = await p.lock.createConfig('synthetic pass', 0, FAST)
+  await p.protect.convert(null, to)
+  // Turning chats on: the session write fails, but this window's unlock is still valid (same key),
+  // so it is reported as the success it is.
+  fake.fail('session', 'set', /^lock:unlocked$/, 1)
+  await p.protect.setChatEncryption(to.unlocked, true)
+  assert.equal((await p.unlock.refreshLock()).unlocked?.version, to.config.version, 'and it is')
+  // A change to a new key with the session write failing: this window is really locked.
+  const { config } = await p.protect.readConfig()
+  const next = await p.lock.createConfig('synthetic pass two', config!.version, FAST)
+  fake.fail('session', 'set', /^lock:unlocked$/, 1)
+  await assert.rejects(p.protect.convert(to.unlocked, next), /could not stay unlocked/)
+  assert.equal(p.unlock.lockState.value, 'locked')
+  // Removal where clearing the old unlock fails: protection is off, the message says so.
+  await p.unlock.unlock('synthetic pass two')
+  const { config: c2 } = await p.protect.readConfig()
+  const u2 = await p.lock.unlockWith('synthetic pass two', c2!)
+  fake.fail('session', 'remove', /^lock:unlocked$/, 1)
+  await assert.rejects(p.protect.convert(u2, null), /Protection was removed/)
+  assert.equal((await p.protect.readConfig()).config, null)
+  assert.equal(plaintext(...ALL).length, ALL.length, 'chats are readable')
 })

@@ -144,7 +144,11 @@ Optional encryption of remembered provider keys, MCP tokens and vault Secret val
   place of the chat (no prompt, no export), and every content write is refused, so nothing is
   overwritten. Locking closes any open saved-kind chat, including a new one with only a draft:
   the typed text and a stopped reply stay in memory (not shown in the save banner), the chat
-  reopens on unlock with them, and they are saved sealed, never resent. A passphrase change keeps
+  reopens on unlock, or when the passphrase is removed in another window, with them, and they
+  are saved, never resent. Unlock replays only saves the lock deferred; other failures (a failed
+  delete) keep the banner's Retry, and a delete retried after the chat gained new messages is
+  refused with a warning. Text restored into a prompt is not saved back, so a panel that opens a chat never
+  writes an older draft over a newer one. A passphrase change keeps
   the chat setting in force when it commits; open Passphrase screens follow the switch.
 
 ## Storage

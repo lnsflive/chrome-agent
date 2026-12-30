@@ -74,12 +74,14 @@ export function exclusiveWith<T>(lock: (inner: () => Promise<T>) => Promise<T>, 
   return lock(() => exclusive(fn))
 }
 
-// After an unlock: write again the chats, drafts and chat changes that were refused while locked.
+// After an unlock (or the passphrase being removed): write again what was refused while locked.
 // This only saves what is in memory; nothing is sent to a model. Editor saves are left to their
 // editor's Save.
+// Only saves deferred because history was locked are replayed; any other failure (a delete, a
+// full disk) keeps its banner and is retried only when the user presses Retry.
 export async function retryUnsaved() {
   for (const f of [...failures.values()]) {
-    if (!f.editor && (f.locked || f.kind === 'chat' || f.kind === 'draft' || f.kind === 'chats')) await f.retry()
+    if (f.locked && !f.editor) await f.retry()
   }
 }
 

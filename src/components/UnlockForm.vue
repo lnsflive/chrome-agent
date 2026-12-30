@@ -16,6 +16,7 @@ async function submit() {
   busy.value = true
   error.value = ''
   try {
+    // With protection removed meanwhile there is nothing to unlock: this still returns to the work.
     await unlock(passphrase.value)
     passphrase.value = ''
     emit('unlocked')

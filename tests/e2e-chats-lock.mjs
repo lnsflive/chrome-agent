@@ -22,9 +22,9 @@ const tag = randomBytes(5).toString('hex')
 const KEY = `synkey-${tag}`, PASS = `synpass-${tag}`, PASS2 = `synpass2-${tag}`
 // Chat text that must never be readable in storage while chats are sealed.
 const Q1 = `synq1-${tag}`, Q2 = `synq2-${tag}`, RENAMED = `synrename-${tag}`, DRAFT = `syndraft-${tag}`
-const STREAMED = `synstream-${tag}`, LATER = `synlater-${tag}`, ONLY = `syndraftonly-${tag}`
+const STREAMED = `synstream-${tag}`, LATER = `synlater-${tag}`, ONLY = `syndraftonly-${tag}`, AFTER = `synafteroff-${tag}`
 const CHAT = { 'first question': Q1, 'second question': Q2, 'renamed title': RENAMED, draft: DRAFT }
-const VALUES = { key: KEY, passphrase: PASS, 'new passphrase': PASS2, ...CHAT, streamed: STREAMED, later: LATER, 'draft-only': ONLY }
+const VALUES = { key: KEY, passphrase: PASS, 'new passphrase': PASS2, ...CHAT, streamed: STREAMED, later: LATER, 'draft-only': ONLY, 'after removal': AFTER }
 
 const mock = await startMockProvider()
 const profile = mkdtempSync(join(tmpdir(), 'ca-chatslock-'))
@@ -69,6 +69,20 @@ async function submit(p, fields, button) {
   for (const [sel, v] of fields) await p.locator(`${sel} input, input${sel}`).first().fill(v)
   await p.locator('[data-lock-form]').getByRole('button', { name: button }).click()
 }
+// Fail chosen chrome.storage writes in one panel (by area, operation and key), as the storage suite does.
+const installFaults = p => p.evaluate(() => {
+  if (window.__faults) return
+  const rules = []
+  window.__faults = { fail: (area, op, match, times) => rules.push({ area, op, match, times }), clear: () => { rules.length = 0 } }
+  for (const a of ['local', 'session']) for (const op of ['set', 'remove']) {
+    const real = chrome.storage[a][op].bind(chrome.storage[a])
+    chrome.storage[a][op] = async arg => {
+      const keys = op === 'set' ? Object.keys(arg) : [].concat(arg)
+      for (const r of rules) if (r.area === a && r.op === op && r.times > 0 && keys.some(k => new RegExp(r.match).test(k))) { r.times--; throw new Error('QUOTA_BYTES quota exceeded') }
+      return real(arg)
+    }
+  }
+})
 const prompt = p => p.getByPlaceholder(/Ask about/)
 async function ask(p, text) {
   const before = await p.locator('article').count()
@@ -220,12 +234,18 @@ try {
   await prompt(a).fill(ONLY)
   await a.waitForTimeout(600)
   check('draft-only chat: its draft is stored sealed', !(await plain('local', { o: ONLY })).length && await sw.evaluate(async id => !!(await chrome.storage.local.get(`draft:${id}`))[`draft:${id}`], draftOnlyId))
-  // More typed after the last save: kept too.
-  await prompt(a).fill(`${ONLY} more`)
+  // More typed, then locked from another panel straight away, before its autosave: kept too.
   const d = await openPanel()
-  await lockNow(d)
+  await passphrase(d)
+  await a.bringToFront()
+  await prompt(a).fill(`${ONLY} more`)
+  await d.getByRole('button', { name: 'Lock now' }).click()
+  await until('locked', () => settled(d, 'locked'))
   check('draft-only chat: locking elsewhere closes it to the locked screen, its text not shown', await ok(a.locator('[data-locked-chat]').waitFor({ timeout: 5000 })) && !(await a.locator('body').innerText()).includes('syndraftonly') && !(await prompt(a).count()))
-  check('draft-only chat: no save failure banner while locked, the locked screen says unsaved work is kept', !(await a.locator('[data-save-failures]').count()) && await a.locator('[data-locked-waiting]').isVisible())
+  // The note shows only when something typed was really not saved yet (the autosave can win the race).
+  const noteShown = await a.locator('[data-locked-waiting]').isVisible()
+  const storedLatest = await sw.evaluate(async id => { const v = (await chrome.storage.local.get(`draft:${id}`))[`draft:${id}`]; return !!v && typeof v === 'object' }, draftOnlyId)
+  check('draft-only chat: no save failure banner while locked; the note shows exactly when typed text is waiting', !(await a.locator('[data-save-failures]').count()) && (noteShown || storedLatest))
   await shot(a, '04-draft-only-locked')
   check('draft-only chat: nothing readable reached storage', !(await plain('local', { o: ONLY })).length)
   requests.clear()
@@ -235,6 +255,18 @@ try {
     `${await a.locator('[data-locked-chat]').count()} | ${(await prompt(a).inputValue().catch(() => 'no prompt')).replace(ONLY, 'X')} | ${await a.locator('[data-chat-id]').getAttribute('data-chat-id').catch(() => '-') === draftOnlyId}`)
   await a.waitForTimeout(800)
   check('draft-only chat: the latest text is then saved sealed', !(await plain('local', { o: ONLY })).length && await sw.evaluate(async id => { const v = (await chrome.storage.local.get(`draft:${id}`))[`draft:${id}`]; return !!v && typeof v === 'object' }, draftOnlyId))
+
+  // --- A panel that opens a chat does not write its restored draft back over a newer one ---------
+  const o1 = await openPanel()
+  await until('o1 restored', async () => (await prompt(o1).inputValue()) === `${ONLY} more`, 10000)
+  await a.bringToFront()
+  await prompt(a).fill(`${ONLY} newest`)
+  await a.waitForTimeout(600)
+  await o1.close()
+  await a.waitForTimeout(500)
+  const o2 = await openPanel()
+  check('a second panel closing does not put back the older draft it restored: a new panel opens the newest', await ok(until('o2 newest', async () => (await prompt(o2).inputValue()) === `${ONLY} newest`, 10000)))
+  await o2.close()
 
   // --- Two open Passphrase screens follow each other ------------------------------------------------
   const e1 = await openPanel(), e2 = await openPanel()
@@ -256,6 +288,33 @@ try {
   await submit(e1, [['[data-lock-current]', PASS2], ['[data-lock-new]', PASS], ['[data-lock-confirm]', PASS]], 'Change passphrase')
   await until('changed back', async () => !(await e1.locator('[data-lock-form]').count()), 30000)
   await e1.close(); await e2.close()
+
+  // --- A failed delete is not replayed by an unlock, and a stale Retry keeps newer work -------------
+  await installFaults(a)
+  await sidebar(a)
+  await a.locator('[data-chat-row]').filter({ hasText: Q1 }).locator('button').first().click()
+  await until('q1 open', async () => /synq1/.test(await a.locator('article').first().innerText()))
+  const delId = await a.locator('[data-chat-id]').getAttribute('data-chat-id')
+  const countOf = id => sw.evaluate(async id => { const all = await chrome.storage.local.get(null); const m = all[`meta:${id}`]; return all[`deleted:${id}`] ? -1 : m ? 1 : 0 }, id)
+  await a.evaluate(() => window.__faults.fail('local', 'set', '^deleted:', 1))
+  await a.locator('[data-chat-title]').click()
+  await a.getByRole('menuitem', { name: 'Delete' }).click()
+  await a.locator('[data-confirm-delete]').click()
+  check('delete fails: the banner offers Retry and the chat is still there', await ok(a.locator('[data-save-failures]').getByRole('button', { name: 'Retry' }).waitFor({ timeout: 5000 })) && (await countOf(delId)) === 1)
+  const before4 = (await a.locator('article').count())
+  await ask(a, `${Q1} once more`)
+  const articles4 = await a.locator('article').count()
+  const f = await openPanel()
+  await lockNow(f)
+  await unlockIn(f)
+  await f.close()
+  await until('a back', async () => !(await a.locator('[data-locked-chat]').count()), 10000)
+  await a.waitForTimeout(800)
+  check('unlock does not replay the failed delete: the chat and its newer exchange are kept', (await countOf(delId)) === 1 && articles4 > before4 && (await a.locator('article').count()) === articles4)
+  check('the failed delete keeps its explicit Retry', await a.locator('[data-save-failures]').getByRole('button', { name: 'Retry' }).isVisible())
+  await a.locator('[data-save-failures]').getByRole('button', { name: 'Retry' }).click()
+  await a.waitForTimeout(800)
+  check('Retry of the stale delete is refused: newer saved work is not discarded', (await countOf(delId)) === 1 && /new messages since the delete failed/.test(await a.locator('body').innerText()) && !(await a.locator('[data-save-failures]').count()))
 
   // --- Restart --------------------------------------------------------------------------------------
   await ctx.close()
@@ -316,6 +375,60 @@ try {
   await closeSettings(a)
   await sidebar(a)
   check('remove: titles are back in the list', (await rowTitles(a)).some(t => t.includes(RENAMED)))
+  await closeSidebar(a)
+
+  // --- Passphrase removed in another panel while this one is locked on a draft-only chat ------------
+  await passphrase(a)
+  await a.getByRole('button', { name: 'Set passphrase' }).click()
+  await submit(a, [['[data-lock-new]', PASS], ['[data-lock-confirm]', PASS]], 'Set passphrase')
+  await until('unlocked', () => settled(a, 'unlocked'), 30000)
+  const sw3 = a.locator('[data-lock-chats]').getByRole('switch')
+  await sw3.click()
+  await until('on', async () => (await sw3.getAttribute('aria-checked')) === 'true' && !(await sw3.isDisabled()), 30000)
+  await closeSettings(a)
+  await a.locator('header').getByRole('button', { name: 'New chat', exact: true }).click()
+  const offId = await a.locator('[data-chat-id]').getAttribute('data-chat-id')
+  await prompt(a).fill(AFTER)
+  await a.waitForTimeout(600)
+  await prompt(a).fill(`${AFTER} latest`)
+  const g = await openPanel()
+  await lockNow(g)
+  await ok(a.locator('[data-locked-chat]').waitFor({ timeout: 5000 }))
+  check('locked: the draft-only chat is on the locked screen', !!(await a.locator('[data-locked-chat]').count()))
+  requests.clear()
+  await g.getByRole('button', { name: 'Remove passphrase' }).click()
+  await submit(g, [['[data-lock-current]', PASS]], 'Remove passphrase')
+  await until('off', () => settled(g, 'off'), 30000)
+  await g.close()
+  check('removed elsewhere: this panel leaves the locked screen and restores the latest draft, sending nothing', await ok(until('restored', async () => !(await a.locator('[data-locked-chat]').count()) && (await prompt(a).inputValue()) === `${AFTER} latest`, 10000)) && requests.all().length === 0 && !(await a.locator('article').count()))
+  await a.waitForTimeout(800)
+  check('removed elsewhere: the latest draft is then saved, readable as protection is off', await sw.evaluate(async ([id, t]) => (await chrome.storage.local.get(`draft:${id}`))[`draft:${id}`] === t, [offId, `${AFTER} latest`]),
+    JSON.stringify(await sw.evaluate(async id => { const v = (await chrome.storage.local.get(`draft:${id}`))[`draft:${id}`]; return typeof v === 'string' ? v.replace(/synafteroff-\w+/, 'X') : v && 'sealed' }, offId)))
+  // A locked screen that missed the change: Unlock with the former passphrase still returns to the work.
+  await passphrase(a)
+  await a.getByRole('button', { name: 'Set passphrase' }).click()
+  await submit(a, [['[data-lock-new]', PASS], ['[data-lock-confirm]', PASS]], 'Set passphrase')
+  await until('unlocked', () => settled(a, 'unlocked'), 30000)
+  await sw3.click()
+  await until('on', async () => (await sw3.getAttribute('aria-checked')) === 'true' && !(await sw3.isDisabled()), 30000)
+  await closeSettings(a)
+  await a.locator('header').getByRole('button', { name: 'New chat', exact: true }).click()
+  await prompt(a).fill(`${AFTER} second`)
+  await a.waitForTimeout(600)
+  const h = await openPanel()
+  await lockNow(h)
+  await ok(a.locator('[data-locked-chat]').waitFor({ timeout: 5000 }))
+  // Protection removed elsewhere; if this screen has not caught up yet, Unlock with the former
+  // passphrase must still return to the work.
+  await h.getByRole('button', { name: 'Remove passphrase' }).click()
+  await submit(h, [['[data-lock-current]', PASS]], 'Remove passphrase')
+  await until('off', () => settled(h, 'off'), 30000)
+  await h.close()
+  if (await a.locator('[data-locked-chat]').count()) {
+    await a.locator('[data-unlock-inline] input').fill(PASS)
+    await a.locator('[data-unlock-inline]').getByRole('button', { name: 'Unlock' }).click()
+  }
+  check('removed elsewhere: Unlock with the former passphrase (or the change itself) returns to the chat and its draft', await ok(until('back', async () => !(await a.locator('[data-locked-chat]').count()) && (await prompt(a).inputValue()) === `${AFTER} second`, 10000)) && requests.all().length === 0)
 } catch (e) {
   check('run completed', false, e.stack ?? e)
 } finally {

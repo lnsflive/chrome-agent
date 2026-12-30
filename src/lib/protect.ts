@@ -17,7 +17,7 @@
 // nothing is switched. A record that cannot be read (a wrong key, altered, an unknown format)
 // stops the conversion: it is never replaced by an empty default.
 import { area, allKeys, migrate, session } from './store.ts'
-import { FORMAT, isSealed, open, seal, Unreadable, type LockConfig, type Unlocked, exportUnlocked } from './lock.ts'
+import { FORMAT, isSealed, open, seal, Unreadable, type LockConfig, type Unlocked, exportUnlocked, importUnlocked } from './lock.ts'
 import { NAME, readRecords } from './vault.ts'
 
 export const CONFIG = 'lock:config'
@@ -229,7 +229,17 @@ export function convert(from: Unlocked | null, target: { config: LockConfig, unl
       }
       if (Object.keys(fix).length) await area().set(fix)
     }
-    if (sessionFailed) throw new Error('Protection was changed, but this window could not stay unlocked. Unlock to continue.')
+    // Report what this window's state actually is now, not an assumption about the failed write.
+    if (sessionFailed) {
+      const { config: now } = await readConfig()
+      const saved = (await session().get(UNLOCKED).catch(() => ({})) as Record<string, unknown>)[UNLOCKED]
+      const unlockedNow = !!now && !!(await importUnlocked(saved, now).catch(() => null))
+      // Nothing went wrong that anyone can see: the change is complete and the state is as intended.
+      if (now ? unlockedNow : saved === undefined) return version
+      throw new Error(!now
+        ? 'Protection was removed, but an old unlock could not be cleared from this session. Close Chrome to clear it.'
+        : 'Protection was changed, but this window could not stay unlocked. Unlock to continue.')
+    }
     return version
   }, wait)
 }

@@ -48,8 +48,9 @@ Guarantees, for each chat or protected record:
 - The conversion's switch, one `set` with the new configuration, alone leaves every record in its
   intended form: anything not already plain-and-meant-plain or sealed under the new version is
   converted in it. The sweep after it only catches writes that raced; an interruption after the
-  switch (a failed session write, a closed window) leaves nothing in the wrong form, and a failed
-  session write only leaves this window locked.
+  switch (a failed session write, a closed window) leaves nothing in the wrong form. A failed
+  session write is reported from the state that resulted: success when this window's unlock still
+  holds (same key), locked after a new key, or a stale unlock left after removal.
 - A new passphrase takes the chat-encryption setting in force when it commits, read under the
   exclusive lock, never the one its screen saw when the change began.
 - While chat history is sealed and locked, every chat record reads as locked, including one found
